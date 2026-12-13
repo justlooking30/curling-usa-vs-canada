@@ -1,0 +1,15 @@
+# Curling: USA vs Canada
+
+A fast, single-file browser curling game styled as a Winter Games gold medal final.
+
+Open `index.html` in any modern browser — no build step, no dependencies.
+
+## How to play
+1. **Tap the ice** to place the skip's broom (your line).
+2. **Pick a spin** (↺ / ↻) — the stone curls that way as it slows.
+3. **Hold Throw** (or Space) and release at the weight you want.
+4. **Hold anywhere** (or Space) while it slides to sweep: farther and straighter.
+
+Keys: arrows nudge the broom, Q/E switch spin, M mutes.
+
+Modes: play USA or Canada vs the computer (Easy / Club / Olympic), or 2 players on one device. 2–8 ends, 4 stones per team per end.
