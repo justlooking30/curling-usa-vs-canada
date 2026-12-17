@@ -154,38 +154,87 @@ const ro=new ResizeObserver(resize);ro.observe(cv);resize();
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const peb=[];for(let i=0;i<3400;i++)peb.push([(rnd()*2-1)*HW,-11+rnd()*(END+11),rnd()<.5]);
 
-// Audio
-let AC=null,master,ice,swg,noiseBuf,muted=store.get('mute',false);
-function loopNoise(type,f,q){const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;if(q)fl.Q.value=q;const g=AC.createGain();g.gain.value=0;s.connect(fl);fl.connect(g);g.connect(master);s.start();return g}
-// Sound of a stone running over pebbled ice: a low body rumble, a resonant granite roar and a pebble crackle,
-// each on its own decorrelated noise loop, panned to follow the loudest stone on screen.
-function iceVoice(){const pan=AC.createStereoPanner?AC.createStereoPanner():AC.createGain();pan.connect(master);
- const mk=(type,f,q)=>{const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const g=AC.createGain();g.gain.value=0;s.connect(fl);fl.connect(g);g.connect(pan);s.start(0,Math.random()*1.9);return{fl,g}};
- return{pan,body:mk('lowpass',300,.7),roar:mk('bandpass',110,3),grit:mk('bandpass',1400,1.4)}}
-function iceSound(t){let m=0,lo=null;for(const s of G.stones)if(!s.out){const v=Math.hypot(s.vx,s.vy);if(v>m){m=v;lo=s}}
- const lv=m>0?Math.min(1,Math.sqrt(m/9)):0,k=m>0?.06:.12;
- ice.body.g.gain.setTargetAtTime(lv*1.3,t,k);ice.body.fl.frequency.setTargetAtTime(380+m*70,t,.1);
- ice.roar.g.gain.setTargetAtTime(lv*3,t,k);ice.roar.fl.frequency.setTargetAtTime(85+m*7,t,.1);
- ice.grit.g.gain.setTargetAtTime(lv*(.08+Math.random()*.32),t,.012);
- if(lo&&ice.pan.pan){const sx=land?W/2+(lo.y-G.camY)*SE:W/2+lo.x*SE;ice.pan.pan.setTargetAtTime(clamp((sx-W/2)/(W/2),-1,1)*.5,t,.1)}}
+// Arena audio, all synthesised: stones roaring over pebbled ice, granite hits, brushes, skip calls, the crowd and the arena's echo.
+let AC=null,master,verb,noiseBuf,clapBuf,crowd,voices=[],muted=store.get('mute',false),quiet=null;
+let nextStroke=0,strokeSide=0,prevSweep=false,lastCall=0,spoke=false,crowdMod=1;
+const VOL=.7,CROWD=.05;
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+function flt(type,f,q,g){const b=AC.createBiquadFilter();b.type=type;b.frequency.value=f;if(q!=null)b.Q.value=q;if(g!=null)b.gain.value=g;return b}
+function chain(...n){for(let i=0;i<n.length-1;i++)n[i].connect(n[i+1]);return n[n.length-1]}
+function amp(v=0){const g=AC.createGain();g.gain.value=v;return g}
+function panner(v=0){const p=AC.createStereoPanner?AC.createStereoPanner():AC.createGain();if(p.pan)p.pan.value=clamp(v,-1,1);return p}
+function route(node,wet){node.connect(master);if(wet){const g=amp(wet);node.connect(g);g.connect(verb)}}
+function burst(t,dur){const s=AC.createBufferSource();s.buffer=noiseBuf;s.start(t,Math.random()*1.5,dur);return s}
+function loop(){const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;s.start(0,Math.random()*1.9);return s}
+function panOf(x,y){if(!G)return 0;const sx=land?W/2+(y-G.camY)*SE:W/2+x*SE;return clamp((sx-W/2)/(W/2),-1,1)*.6}
+// A big rink: early reflections off the boards and glass, then a long, darkening tail
+function arenaIR(){const sr=AC.sampleRate,n=Math.floor(sr*2.6),b=AC.createBuffer(2,n,sr);
+ for(let c=0;c<2;c++){const d=b.getChannelData(c);let lp=0;
+  for(let i=0;i<n;i++){const t=i/sr;lp+=((Math.random()*2-1)-lp)*(.55-.18*t);d[i]=lp*Math.exp(-t*2.4)*(t<.012?t/.012:1)}
+  for(const[ms,g]of[[19,.45],[34,.3],[57,.28],[83,.2],[121,.14]])d[Math.floor((ms+c*7)/1000*sr)]+=g*(c?-1:1)}
+ return b}
+// Hundreds of single claps, swelling in and dying away, for applause
+function makeClaps(){const sr=AC.sampleRate,n=sr*4,b=AC.createBuffer(2,n,sr),len=Math.floor(sr*.007);
+ for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let k=0;k<1300;k++){const t=Math.pow(Math.random(),.8)*3.6,env=Math.min(1,t/.25)*(t>2.2?Math.max(0,1-(t-2.2)/1.4):1),i0=Math.floor(t*sr),a=env*(.3+Math.random()*.7);
+  for(let i=0;i<len&&i0+i<n;i++)d[i0+i]+=(Math.random()*2-1)*a*Math.exp(-i/(len*.3))}}
+ return b}
+// The running stone: granite on pebble makes a deep, growling roar with a resonant body and a fine crackle on top
+function stoneVoice(){const out=amp(0),p=panner(),lp=flt('lowpass',400,.6),r1=flt('peaking',140,1.6,9),grit=amp(0);
+ chain(loop(),lp,r1,flt('peaking',430,2.5,5),out);chain(loop(),flt('bandpass',1900,.9),grit,out);out.connect(p);route(p,.3);return{out,p,lp,r1,grit,s:null}}
+function stoneSounds(t){const mv=G.stones.filter(s=>!s.out&&(s.vx||s.vy));
+ for(const v of voices)if(v.s&&!mv.includes(v.s))v.s=null;
+ mv.sort((a,b)=>Math.hypot(b.vx,b.vy)-Math.hypot(a.vx,a.vy));
+ for(const s of mv.slice(0,voices.length))if(!voices.some(v=>v.s===s)){const f=voices.find(v=>!v.s);if(f)f.s=s}
+ for(const v of voices){const s=v.s;if(!s){v.out.gain.setTargetAtTime(0,t,.09);continue}
+  const sp=Math.hypot(s.vx,s.vy),lv=Math.min(1,Math.pow(sp/8,.6))*(1+.1*Math.sin(s.ang*3)+.06*(Math.random()-.5));
+  v.out.gain.setTargetAtTime(lv*VOL,t,.04);v.lp.frequency.setTargetAtTime(240+sp*85,t,.08);v.r1.frequency.setTargetAtTime(105+sp*7,t,.1);
+  v.grit.gain.setTargetAtTime((.05+Math.random()*.18)*(sp<1.2?1.8:1),t,.012);if(v.p.pan)v.p.pan.setTargetAtTime(panOf(s.x,s.y),t,.05)}}
+// Granite on granite: a sharp crack, a short stony ring and a thump through the ice
+function clack(v,x,y){if(!AC)return;const t=AC.currentTime,a=Math.min(1,v/4)*.9+.1,o=amp(1),p=panner(x==null?0:panOf(x,y));o.connect(p);route(p,.55);
+ const g=amp(0);chain(burst(t,.05),flt('bandpass',2600+Math.random()*800,1.2),g,o);g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(.001,t+.035);
+ for(const[f,d,gn]of[[1180,.09,.35],[2470,.06,.3],[3900,.04,.2],[5600,.025,.12]]){const s=AC.createOscillator(),sg=amp(0);s.frequency.value=f*(.97+Math.random()*.06);sg.gain.setValueAtTime(gn*a,t);sg.gain.exponentialRampToValueAtTime(.0005,t+d*(1+a));chain(s,sg,o);s.start(t);s.stop(t+.25)}
+ const th=AC.createOscillator(),tg=amp(0);th.frequency.setValueAtTime(190,t);th.frequency.exponentialRampToValueAtTime(90,t+.08);tg.gain.setValueAtTime(.5*a,t);tg.gain.exponentialRampToValueAtTime(.001,t+.1);chain(th,tg,o);th.start(t);th.stop(t+.12)}
+// One brush stroke: a scratchy "shk" of fabric on ice; the two sweepers alternate sides
+function stroke(t,side,pan){const g=amp(0),p=panner(pan+(side?-.15:.15));chain(burst(t,.16),flt('highpass',900,.7),flt('bandpass',(side?2600:3400)*(.85+Math.random()*.3),.8),g,p);route(p,.25);
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.2+Math.random()*.08,t+.025);g.gain.exponentialRampToValueAtTime(.001,t+.13)}
+// The slide out of the hack as the stone is delivered
+function delivery(){if(!AC)return;const t=AC.currentTime,g=amp(0),f=flt('lowpass',250,1);chain(burst(t,1.2),f,g);route(g,.3);
+ f.frequency.setValueAtTime(250,t);f.frequency.exponentialRampToValueAtTime(1100,t+.35);f.frequency.exponentialRampToValueAtTime(300,t+1);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.3);g.gain.exponentialRampToValueAtTime(.001,t+1.1)}
+function crowdBed(){const g=amp(0);chain(loop(),flt('bandpass',550,.6),flt('peaking',1200,1,4),g);route(g,.9);return g}
+function applause(level){if(!AC)return;const s=AC.createBufferSource(),g=amp(level);s.buffer=clapBuf;s.playbackRate.value=.9+Math.random()*.2;chain(s,flt('bandpass',1700,.5),g);route(g,.8);s.start()}
+// The crowd's "ooh" (or groan) at a big takeout or a hogged stone
+function ooh(level,lo){if(!AC)return;const t=AC.currentTime,g=amp(0),f1=flt('bandpass',400,4),f2=flt('bandpass',lo?700:950,5),s=burst(t,2);s.connect(f1);s.connect(f2);f1.connect(g);f2.connect(g);route(g,.9);
+ f1.frequency.setValueAtTime(lo?420:380,t);f1.frequency.linearRampToValueAtTime(lo?330:560,t+.5);f1.frequency.linearRampToValueAtTime(lo?300:420,t+1.4);
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level,t+.25);g.gain.exponentialRampToValueAtTime(.001,t+1.6)}
+function roar(level){if(!AC)return;const t=AC.currentTime,g=amp(0);chain(burst(t,3.5),flt('bandpass',900,.7),g);route(g,.9);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level,t+.4);g.gain.exponentialRampToValueAtTime(.001,t+3.3)}
+// The skip's calls, in a US or Canadian voice where the device has one
+function call(txt,team){if(muted||!window.speechSynthesis)return;const now=performance.now();if(now-lastCall<1100)return;lastCall=now;
+ try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(txt),vs=speechSynthesis.getVoices(),want=team==='CAN'?'en-CA':'en-US';
+  u.voice=vs.find(v=>v.lang===want)||vs.find(v=>v.lang.replace('_','-')===want)||vs.find(v=>/^en/.test(v.lang))||null;u.lang=want;u.rate=1.3;u.pitch=team==='CAN'?1.05:.85;u.volume=1;speechSynthesis.speak(u)}catch(e){}}
+function audioFrame(dt){if(!AC||!G||AC.state!=='running')return;const t=AC.currentTime;stoneSounds(t);
+ const c=G.cur,cm=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
+ if(cm&&G.sweep){if(t>=nextStroke-.03){const at=Math.max(t,nextStroke);strokeSide^=1;stroke(at,strokeSide,panOf(c.x,c.y));nextStroke=at+.085+Math.random()*.035}}else nextStroke=t;
+ if(cm&&G.sweep!==prevSweep)call(G.sweep?pick(['Hard!','Hurry hard!','Sweep!','Hard, hard!']):pick(['Whoa!','Off!','Up!']),G.team);
+ prevSweep=cm?G.sweep:false;
+ if(Math.random()<dt*2)crowdMod=.6+Math.random()*.8;
+ const hush=G.mode==='demo'?0:G.phase==='travel'?.22:1;crowd.gain.setTargetAtTime(hush*crowdMod*CROWD,t,G.phase==='travel'?.25:.8)}
 // iPhones mute Web Audio with the ring/silent switch unless the page also plays a media element:
 // a looping silent WAV (and audioSession 'playback' where supported) moves it to the media channel.
-let quiet=null;
 function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
 function unlock(){try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
  try{if(!quiet){quiet=new Audio(silentWav());quiet.loop=true;quiet.setAttribute('playsinline','')}if(quiet.paused)quiet.play().catch(()=>{})}catch(e){}
+ try{if(!spoke&&window.speechSynthesis){spoke=true;const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}
  if(AC){if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});return}
- try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:1;const comp=AC.createDynamicsCompressor();comp.threshold.value=-10;comp.ratio.value=6;master.connect(comp);comp.connect(AC.destination);
- noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
- ice=iceVoice();swg=loopNoise('bandpass',2800,.8);if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});AC.onstatechange=sndLabel}catch(e){AC=null}sndLabel()}
+ try{AC=new(window.AudioContext||window.webkitAudioContext)();master=amp(muted?0:1);const comp=AC.createDynamicsCompressor();comp.threshold.value=-12;comp.ratio.value=5;master.connect(comp);comp.connect(AC.destination);
+  noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  verb=AC.createConvolver();verb.buffer=arenaIR();verb.connect(master);clapBuf=makeClaps();voices=[stoneVoice(),stoneVoice(),stoneVoice()];crowd=crowdBed();
+  if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});AC.onstatechange=sndLabel}catch(e){AC=null}sndLabel()}
 // Activation only counts on pointerup/click/key on touch screens, so try to start audio on all of them
 for(const ev of['pointerdown','pointerup','touchend','click','keydown'])addEventListener(ev,unlock,{capture:true,passive:true});
 function sndLabel(){const b=$('#snd');if(!b)return;b.textContent=muted?'Sound off':AC&&AC.state!=='running'?'Tap for sound':'Sound on'}
-function clack(v){if(!AC)return;const t=AC.currentTime,g=AC.createGain(),o=AC.createOscillator();o.type='triangle';o.frequency.setValueAtTime(2100,t);o.frequency.exponentialRampToValueAtTime(650,t+.07);g.gain.setValueAtTime(Math.min(1,v/5)*.7+.06,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(g);g.connect(master);o.start(t);o.stop(t+.17)}
-function cheer(x){if(!AC)return;const t=AC.currentTime,s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=1100;f.Q.value=.5;const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.18*x,t+.35);g.gain.exponentialRampToValueAtTime(.001,t+2.2+x*.4);s.connect(f);f.connect(g);g.connect(master);s.start(t);s.stop(t+3.2)}
-function setMute(m){muted=m;store.set('mute',m);if(master)master.gain.value=m?0:1;sndLabel();if(!m)clack(2)}
+function setMute(m){muted=m;store.set('mute',m);if(master)master.gain.value=m?0:1;if(m&&window.speechSynthesis)speechSynthesis.cancel();sndLabel();if(!m)clack(2)}
 setMute(muted);
 
 // Game state
@@ -208,9 +257,9 @@ function say(){let t='';const T=TEAM[G.team].full,left=PER-G.thrown;
  $('#stxt').textContent=t}
 function throwStone(p){const d=DMIN+p*DSPAN,v=Math.sqrt(2*MU*d),bx=G.broom.x,by=G.broom.y,l=Math.hypot(bx,by);
  const s={team:G.team,x:0,y:0,vx:v*bx/l,vy:v*by/l,spin:G.spin,ang:Math.random()*6,out:false,fade:1,touched:false};
- G.stones.push(s);G.cur=s;G.phase='travel';G.still=0;G.lastP[G.team]=p;G.mem[G.team]={spin:G.spin,b:{...G.broom}};G.charging=false;G.cpuT=0;
+ G.stones.push(s);G.cur=s;G.phase='travel';G.still=0;G.lastP[G.team]=p;G.mem[G.team]={spin:G.spin,b:{...G.broom}};G.charging=false;G.cpuT=0;G.oohed=false;delivery();
  zc=1;SE=S;LE=L;G.camY=Math.max(L*.2,L/2-3);hud();say()}
-function outStone(s,why){s.out=true;s.vx=s.vy=0;if(why)toast(why)}
+function outStone(s,why){s.out=true;s.vx=s.vy=0;if(why){toast(why);if(/Taken|Knocked/.test(why)&&!G.oohed){G.oohed=true;ooh(1.6)}else if(why==='Hogged')ooh(1.1,true)}}
 function step(dt){const a=G.stones;
  for(const s of a){if(s.out)continue;let sp=Math.hypot(s.vx,s.vy);if(!sp)continue;
   const sw=s===G.cur&&G.sweep,ux=s.vx/sp,uy=s.vy/sp,k=s.spin*K*(sw?.55:1)/(1+KC*sp);
@@ -222,18 +271,19 @@ function step(dt){const a=G.stones;
    const dx=q.x-p.x,dy=q.y-p.y,d2=dx*dx+dy*dy;if(d2>=4*R*R||!d2)continue;
    const d=Math.sqrt(d2),nx=dx/d,ny=dy/d,ov=(2*R-d)/2;p.x-=nx*ov;p.y-=ny*ov;q.x+=nx*ov;q.y+=ny*ov;
    const rel=(p.vx-q.vx)*nx+(p.vy-q.vy)*ny;
-   if(rel>0){const J=(1+E)/2*rel;p.vx-=J*nx;p.vy-=J*ny;q.vx+=J*nx;q.vy+=J*ny;p.touched=q.touched=true;p.spin*=.4;q.spin*=.4;clack(rel);if(rel>3)shake=.25}}}
+   if(rel>0){const J=(1+E)/2*rel;p.vx-=J*nx;p.vy-=J*ny;q.vx+=J*nx;q.vy+=J*ny;p.touched=q.touched=true;p.spin*=.4;q.spin*=.4;if(rel>.03)clack(rel,(p.x+q.x)/2,(p.y+q.y)/2);if(rel>3)shake=.25}}}
  for(const s of a){if(s.out)continue;
   if(Math.abs(s.x)+R>HW)outStone(s,s===G.cur?'Off the side':'Knocked out');
   else if(s.y-R>BACK)outStone(s,s===G.cur?'Through the house':'Taken out')}}
 let shake=0;
 function moving(){return G.stones.some(s=>!s.out&&(s.vx||s.vy))}
 function afterShot(){const c=G.cur;if(c&&!c.out&&!c.touched&&c.y<HOG)outStone(c,'Hogged');
+ if(c&&!c.out&&houseRank().shot===c)applause(.3+(dist(c)<.6?.25:0));
  G.thrown++;G.sweep=G.sweepIn=false;if(G.thrown>=PER)endOfEnd();else nextShot()}
 function dist(s){return Math.hypot(s.x,s.y-TEE)}
 function houseRank(){const h=G.stones.filter(s=>!s.out&&dist(s)<=HR+R).sort((a,b)=>dist(a)-dist(b));if(!h.length)return{team:null,n:0,list:h};let n=0;while(n<h.length&&h[n].team===h[0].team)n++;return{team:h[0].team,n,list:h,shot:h[0]}}
 function endOfEnd(){const r=houseRank();for(const t of['USA','CAN'])G.line[t].push(r.team===t?r.n:0);
- const no=G.end;if(r.team)G.hammer=other(r.team);G.phase='endsum';hud();if(r.n)cheer(Math.min(2,.6+r.n*.35));
+ const no=G.end;if(r.team)G.hammer=other(r.team);G.phase='endsum';hud();if(r.n)applause(.5+.25*r.n);
  const head=r.team?`End ${no}: ${TEAM[r.team].full} score${r.team==='CAN'?'s':'s'} ${r.n}`:`End ${no} blanked`;
  const sub=r.team?`${TEAM[G.hammer].full} take${G.hammer==='USA'?'s':'s'} the hammer.`:`${TEAM[G.hammer].full} keep${'s'} the hammer.`;
  const done=G.end>=G.ends&&total('USA')!==total('CAN');
@@ -242,7 +292,7 @@ function endOfEnd(){const r=houseRank();for(const t of['USA','CAN'])G.line[t].pu
  ov(`<h2>${head}</h2><p>${sub}${extra?' Tied after regulation: extra end!':''}</p>${lineTable()}<button class="big" data-act="next">${extra?'Play extra end':'Next end'}</button>`)}
 function gameOver(head){G.phase='over';const w=total('USA')>total('CAN')?'USA':'CAN',l=other(w);
  const you=G.mode==='cpu'?(G.human[w]?'You win gold.':'Silver for you this time.'):'';
- cheer(2.5);for(let i=0;i<180;i++)conf.push({x:Math.random()*W,y:-20-Math.random()*H*.6,vx:(Math.random()-.5)*60,vy:60+Math.random()*120,r:Math.random()*6,c:[TEAM[w].c,'#fff',TEAM.USA.c==TEAM[w].c?'#c8102e':'#fff','#f6c445'][i%4],w:4+Math.random()*6});
+ applause(1.4);roar(.5);for(let i=0;i<180;i++)conf.push({x:Math.random()*W,y:-20-Math.random()*H*.6,vx:(Math.random()-.5)*60,vy:60+Math.random()*120,r:Math.random()*6,c:[TEAM[w].c,'#fff',TEAM.USA.c==TEAM[w].c?'#c8102e':'#fff','#f6c445'][i%4],w:4+Math.random()*6});
  ov(`<div class="medal">1</div><h2>${TEAM[w].full} take${'s'} gold</h2><p>${head}. Final ${total(w)}–${total(l)}. ${you}</p>${lineTable()}<div class="row"><button class="big" data-act="again">Rematch</button><button class="alt" data-act="menu" style="height:56px">Menu</button></div>`)}
 function lineTable(){const n=Math.max(G.ends,G.line.USA.length);let h='<table class="ls"><tr><th>Team</th>';for(let i=1;i<=n;i++)h+=`<th>${i>G.ends?'X':i}</th>`;h+='<th>T</th></tr>';
  const tu=total('USA'),tc=total('CAN');
@@ -360,7 +410,7 @@ function update(dt){
  const c=G.cur,follow=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
  const zt=G.phase==='travel'?1:curZ();zc+=(zt-zc)*Math.min(1,dt*8);SE=S*zc;LE=L/zc;$('#zoom').classList.toggle('off',G.phase==='travel');
  const top=END+.5-LE/2,tgt=Math.min(top,follow?c.y+LE*.2:top);G.camY+=(tgt-G.camY)*Math.min(1,dt*(follow?9:3.5));
- if(AC){const t=AC.currentTime;iceSound(t);swg.gain.setTargetAtTime(G.sweep?.07+.07*Math.sin(time*26):0,t,.02)}
+ audioFrame(dt);
  const P=G.power;$('#needle').style.left=P*100+'%';$('#fill').style.width=P*100+'%';
  if(G.phase==='aim'||G.phase==='travel')btn()}
 
