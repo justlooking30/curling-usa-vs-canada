@@ -36,6 +36,15 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #status{position:absolute;left:10px;bottom:10px;right:10px;pointer-events:none;display:flex;justify-content:center}
 #status span{background:#0b1638e0;border-radius:999px;padding:7px 14px;font-size:14px;max-width:100%;text-align:center}
+#status{flex-direction:column;align-items:center;gap:6px}
+#status .row1{display:flex;gap:6px;align-items:center;max-width:100%}
+#count{flex:none;border-radius:999px;padding:6px 11px;font:700 15px/1 'Barlow Condensed',sans-serif;background:#0b1638e0;color:#fff;box-shadow:inset 0 0 0 2px #f6c445;white-space:nowrap}
+#count[hidden]{display:none}
+#grade{font:800 20px/1.1 'Barlow Condensed',sans-serif;padding:7px 14px;border-radius:10px;background:#f4f6fb;color:#0b1638;box-shadow:0 4px 14px #0006;opacity:0;transform:translateY(6px);transition:opacity .25s,transform .25s;max-width:100%;text-align:center}
+#grade.on{opacity:1;transform:none}
+#grade.great{background:#f6c445;color:#1a1300}#grade.good{background:#e6f6ea;color:#0b3a1a}#grade.bad{background:#ffe1e3;color:#5a0b12}
+#grade small{display:block;font:600 14px/1.2 'Barlow Condensed',sans-serif;opacity:.8}
+#meter i.hit{box-shadow:inset 0 0 0 3px #fff,inset 0 0 18px #fff}
 #zoom{position:absolute;left:10px;top:10px;z-index:2;box-shadow:0 4px 14px #0006;transition:opacity .2s}
 #zoom.off{opacity:0;pointer-events:none}
 #zoom button{height:44px}
@@ -100,7 +109,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
  </header>
  <main id="stage">
   <canvas id="c" aria-label="Curling sheet. Tap to place the broom; hold to sweep."></canvas>
-  <div id="status"><span id="stxt">Welcome to the final</span></div>
+  <div id="status"><div id="grade" role="status" aria-live="polite"></div><div class="row1"><b id="count" hidden aria-live="polite"></b><span id="stxt">Welcome to the final</span></div></div>
   <div class="seg" id="zoom" role="group" aria-label="Aim view"><button data-z="close">Close</button><button data-z="guards">Guards</button><button data-z="full">Full sheet</button></div>
   <div id="toast"></div>
   <div class="ov" id="ov"></div>
@@ -288,12 +297,12 @@ function nextShot(){G.team=thrower(G.thrown);G.phase='aim';G.cur=null;G.sweep=G.
  hud();say()}
 function lying(){const r=houseRank();return r.team?`${TEAM[r.team].full} lying ${r.n}`:'House is empty'}
 function say(){let t='';const T=TEAM[G.team].full,left=PER-G.thrown;
- if(G.phase==='aim')t=isHuman(G.team)?`${T} to throw · tap the ice to place the broom, then hold Throw · ${lying()}`:`${T} lining up · ${lying()}`;
+ if(G.phase==='aim')t=isHuman(G.team)?`${T} to throw · tap the ice to place the broom, then hold Throw`:`${T} lining up`;
  else if(G.phase==='travel')t=isHuman(G.team)?'Hold anywhere or Space to sweep: farther and straighter':`${T} delivers · ${left} stone${left>1?'s':''} left in the end`;
  $('#stxt').textContent=t}
 function throwStone(p){const d=DMIN+p*DSPAN,v=Math.sqrt(2*MU*d),bx=G.broom.x,by=G.broom.y,l=Math.hypot(bx,by);
  const s={team:G.team,x:0,y:0,vx:v*bx/l,vy:v*by/l,spin:G.spin,ang:Math.random()*6,out:false,fade:1,touched:false};
- G.stones.push(s);G.cur=s;G.phase='travel';G.still=0;G.lastP[G.team]=p;G.mem[G.team]={spin:G.spin,b:{...G.broom}};G.charging=false;G.cpuT=0;G.oohed=false;delivery();
+ G.stones.push(s);G.cur=s;G.phase='travel';G.still=0;G.lastP[G.team]=p;G.mem[G.team]={spin:G.spin,b:{...G.broom}};G.charging=false;G.cpuT=0;G.oohed=false;G.preOut={USA:0,CAN:0};for(const o of G.stones)if(o.out&&o!==s)G.preOut[o.team]++;showGrade(null);delivery();
  zc=1;SE=S;LE=L;G.camY=Math.max(L*.2,L/2-3);hud();say()}
 function outStone(s,why){s.out=true;s.vx=s.vy=0;if(why){toast(why);if(/Taken|Knocked/.test(why)&&!G.oohed){G.oohed=true;ooh(1.6)}else if(why==='Hogged')ooh(1.1,true)}}
 function step(dt){const a=G.stones;
@@ -313,11 +322,35 @@ function step(dt){const a=G.stones;
   else if(s.y-R>BACK)outStone(s,s===G.cur?'Through the house':'Taken out')}}
 let shake=0;
 function moving(){return G.stones.some(s=>!s.out&&(s.vx||s.vy))}
-function afterShot(){const c=G.cur;if(c&&!c.out&&!c.touched&&c.y<HOG)outStone(c,'Hogged');
+function afterShot(){const c=G.cur;if(c&&!c.out&&!c.touched&&c.y-R<HOG)outStone(c,'Hogged');gradeShot(c);
  if(c&&!c.out&&houseRank().shot===c){applause(.35+(dist(c)<.6?.2:0),dist(c)<.6?3.2:2.4);if(Math.random()<.6){lastCall=0;call('good',c.team)}}
- else if(c&&c.out&&!c.touched&&c.y<HOG){lastCall=0;call('bad',c.team)}
+ else if(c&&c.out&&!c.touched&&c.y-R<HOG){lastCall=0;call('bad',c.team)}
  G.thrown++;G.sweep=G.sweepIn=false;if(G.thrown>=PER)endOfEnd();else nextShot()}
 function dist(s){return Math.hypot(s.x,s.y-TEE)}
+const fm=m=>m<1?Math.round(m*100)+' cm':m.toFixed(1)+' m';
+let gT=0;function showGrade(g){const e=$('#grade');clearTimeout(gT);if(!g){e.className='';return}
+ e.innerHTML=g.t+(g.s?`<small>${g.s}</small>`:'');e.className='on '+g.k;gT=setTimeout(()=>e.className=g.k,3200)}
+function gradeShot(c){if(!c||G.mode==='demo')return;const T=c.team,O=other(T),lp=G.lastP[T]??0,zi=lp<zs[0]?0:lp<zs[1]?1:lp<zs[2]?2:3;
+ const outs={USA:0,CAN:0};for(const o of G.stones)if(o.out&&o!==c)outs[o.team]++;
+ const kO=outs[O]-(G.preOut?.[O]||0),kS=outs[T]-(G.preOut?.[T]||0),d=dist(c),inH=!c.out&&d<=HR+R,r=houseRank(),shot=r.shot===c;
+ const ring=d<=.15+R*.5?'the button':d<=.61+R?'the four-foot':d<=1.22+R?'the eight-foot':'the twelve-foot';
+ const wt=Math.abs(c.y-TEE)>.35?(c.y>TEE?'A touch heavy.':'A touch light.'):'';
+ let g;
+ if(c.out&&!c.touched&&c.y-R<HOG)g={k:'bad',t:`Light: ${HOG+R-c.y<.1?'just':fm(HOG+R-c.y)} short of the hog line`,s:'Hold Throw a little longer.'};
+ else if(c.touched&&kO>0){const n=kO>2?'Triple takeout!':kO>1?'Double takeout!':'Takeout!';
+  g=inH?{k:'great',t:shot?`Hit and stick! ${n.replace('!','')}, sitting shot`:`${n} And you stayed in the house`}:{k:kO>1?'great':'good',t:c.out?`${n} Shooter rolled out`:n}}
+ else if(c.touched&&kS>0)g={k:'bad',t:`Oops: knocked out your own stone`};
+ else if(c.touched)g=inH?{k:shot?'great':'good',t:shot?'Tap-back: sitting shot':'Moved stones, in the house'}:c.out?{k:'bad',t:'Rolled out after contact'}:{k:'good',t:'Bumped a guard'};
+ else if(c.out)g=c.y-R>BACK?{k:'bad',t:'Heavy: straight through the house',s:zi===3?'Takeout weight with nothing to hit. Aim at a stone.':'Let go a little sooner.'}:{k:'bad',t:'Wide: curled off the side',s:'Move the broom toward the centre.'};
+ else if(inH)g=d<=.15+R*.5?{k:'great',t:'Perfect draw: on the button!'}:{k:d<=.61+R?'great':'good',t:`Draw to ${ring}: ${fm(d)} from the button`+(shot?', sitting shot':''),s:wt};
+ else if(c.y<TEE-HR-R){const short=TEE-HR-R-c.y;g=zi===1||G.mem[T]?.b?.y<TEE-HR?{k:'good',t:(Math.abs(c.x)<.6?'Centre guard':'Corner guard')+' set',s:`${fm(short)} in front of the house.`}:{k:'bad',t:`Light: ${fm(short)} short of the house`,s:'Hold Throw a little longer.'}}
+ else g={k:'good',t:'In play'};
+ if(!isHuman(T)||G.mode==='2p')g.t=TEAM[T].full+' · '+g.t;
+ showGrade(g);
+ if(isHuman(T)&&g.k!=='bad'){const m=document.querySelectorAll('#meter i')[zi];m.classList.add('hit');setTimeout(()=>m.classList.remove('hit'),1400)}}
+let cntS='';function countChip(){const e=$('#count');if(!G||G.mode==='demo'||G.phase==='over'){if(!e.hidden)e.hidden=true;cntS='';return}
+ const r=houseRank(),t=r.team?`${TEAM[r.team].full} lying ${r.n}`:'House empty';
+ if(t!==cntS){cntS=t;e.hidden=false;e.textContent=t;e.style.boxShadow=r.team?`inset 0 0 0 2px ${TEAM[r.team].c}`:'';e.style.background=r.team?TEAM[r.team].d:''}}
 function houseRank(){const h=G.stones.filter(s=>!s.out&&dist(s)<=HR+R).sort((a,b)=>dist(a)-dist(b));if(!h.length)return{team:null,n:0,list:h};let n=0;while(n<h.length&&h[n].team===h[0].team)n++;return{team:h[0].team,n,list:h,shot:h[0]}}
 function endOfEnd(){const r=houseRank();for(const t of['USA','CAN'])G.line[t].push(r.team===t?r.n:0);
  const no=G.end;if(r.team)G.hammer=other(r.team);G.phase='endsum';hud();if(r.n){applause(.55+.1*r.n);cheer(.35+.1*r.n)}announce(r.team?r.team+Math.min(4,r.n):'blank',.4);
@@ -424,7 +457,7 @@ function hud(){if(!G)return;const live=G.mode!=='demo';
  $('#endn').textContent=live?G.end:1;$('#endof').textContent=live&&G.end>G.ends?'Extra':'of '+(live?G.ends:opt.ends);
  document.documentElement.style.setProperty('--team',TEAM[G.team].c);
  $('#cw').setAttribute('aria-pressed',G.spin===1);$('#ccw').setAttribute('aria-pressed',G.spin===-1);
- const lp=G.lastP[G.team];$('#ghost').style.display=lp==null?'none':'block';if(lp!=null)$('#ghost').style.left=lp*100+'%';btn()}
+ const lp=G.lastP[G.team];$('#ghost').style.display=lp==null?'none':'block';if(lp!=null)$('#ghost').style.left=lp*100+'%';countChip();btn()}
 function btn(){if(!G)return;let t,dis=false;const hu=humanTurn();
  if(G.mode==='demo'){t='Hold to throw';dis=true}
  else if(G.phase==='aim')t=hu?(G.charging?'Release!':'Hold to throw'):`${TEAM[G.team].full} throwing`,dis=!hu;
@@ -436,7 +469,7 @@ let tt=0;function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('
 
 // Loop
 let lastPow=-1;const needle=$('#needle'),fillEl=$('#fill');
-let last=performance.now(),time=0,cpuT=0;
+let last=performance.now(),time=0,cpuT=0,cpuT2=0;
 function update(dt){
  if(G.phase==='aim'){if(G.charging){G.chargeT+=dt;const u=(G.chargeT/1.1)%2;G.power=u<1?u:2-u}if(!isHuman(G.team)&&G.mode!=='demo')aiTick(dt)}
  if(G.phase==='travel'){const c=G.cur,cm=c&&!c.out&&(c.vx||c.vy);
@@ -448,7 +481,7 @@ function update(dt){
  const c=G.cur,follow=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
  const zt=G.phase==='travel'?1:curZ();zc+=(zt-zc)*Math.min(1,dt*8);SE=S*zc;LE=L/zc;$('#zoom').classList.toggle('off',G.phase==='travel');
  const top=END+.5-LE/2;if(follow&&G.camY<top+.01)G.camY=Math.min(top,c.y+LE*.2);else G.camY+=(top-G.camY)*Math.min(1,dt*3.5);
- audioFrame(dt);
+ audioFrame(dt);if(G.phase==='travel'&&(cpuT2-=dt)<0){cpuT2=.2;countChip()}
  const P=G.power;if(P!==lastPow){lastPow=P;needle.style.left=P*100+'%';fillEl.style.width=P*100+'%'}
  if(G.phase==='aim'||G.phase==='travel')btn()}
 
@@ -480,9 +513,9 @@ function drawStone(s,shot){if(s.fade<=0)return;ctx.globalAlpha=Math.max(0,s.fade
  const ux=Math.cos(s.ang)*.075,uy=Math.sin(s.ang)*.075;ctx.lineCap='round';
  line(s.x-ux,s.y-uy,s.x+ux,s.y+uy,.05,t.d);line(s.x-ux,s.y-uy,s.x+ux*.2,s.y+uy*.2,.022,'rgba(255,255,255,.55)');
  ctx.lineCap='butt';
- if(shot){ctx.strokeStyle='#f6c445';ctx.lineWidth=.03;circ(s.x,s.y,R+.07+Math.sin(time*6)*.015);ctx.stroke()}
+ if(shot){ctx.strokeStyle='#f6c445';ctx.lineWidth=shot>1?.035:.02;circ(s.x,s.y,R+(shot>1?.07+Math.sin(time*6)*.015:.05));ctx.stroke()}
  ctx.globalAlpha=1}
-function drawStones(showShot){let sh=null;if(showShot){const r=houseRank();sh=r.shot}for(const s of G.stones)drawStone(s,s===sh)}
+function drawStones(showShot){let cnt=null;if(showShot&&G.mode!=='demo'){const r=houseRank();cnt=r.list.slice(0,r.n)}for(const s of G.stones)drawStone(s,cnt&&cnt.includes(s)?(s===cnt[0]?2:1):0)}
 function drawBroom(){const b=G.broom,t=TEAM[G.team];ctx.setLineDash([.3,.22]);line(0,0,b.x,b.y,.025,'rgba(20,34,70,.45)');ctx.setLineDash([]);
  const s=G.spin;ctx.strokeStyle=t.c;ctx.lineWidth=.05;ctx.setLineDash([.12,.09]);ctx.beginPath();const ax=b.x,ay=b.y-1.6,ex=b.x+s*.75,ey=b.y+.1;
  ctx.moveTo(ax,ay);ctx.quadraticCurveTo(b.x,b.y-.1,ex,ey);ctx.stroke();ctx.setLineDash([]);
