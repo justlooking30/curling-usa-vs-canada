@@ -164,17 +164,28 @@ function iceVoice(){const pan=AC.createStereoPanner?AC.createStereoPanner():AC.c
  return{pan,body:mk('lowpass',300,.7),roar:mk('bandpass',110,3),grit:mk('bandpass',1400,1.4)}}
 function iceSound(t){let m=0,lo=null;for(const s of G.stones)if(!s.out){const v=Math.hypot(s.vx,s.vy);if(v>m){m=v;lo=s}}
  const lv=m>0?Math.min(1,Math.sqrt(m/9)):0,k=m>0?.06:.12;
- ice.body.g.gain.setTargetAtTime(lv*.95,t,k);ice.body.fl.frequency.setTargetAtTime(220+m*40,t,.1);
+ ice.body.g.gain.setTargetAtTime(lv*1.3,t,k);ice.body.fl.frequency.setTargetAtTime(380+m*70,t,.1);
  ice.roar.g.gain.setTargetAtTime(lv*3,t,k);ice.roar.fl.frequency.setTargetAtTime(85+m*7,t,.1);
- ice.grit.g.gain.setTargetAtTime(lv*(.04+Math.random()*.26),t,.012);
+ ice.grit.g.gain.setTargetAtTime(lv*(.08+Math.random()*.32),t,.012);
  if(lo&&ice.pan.pan){const sx=land?W/2+(lo.y-G.camY)*SE:W/2+lo.x*SE;ice.pan.pan.setTargetAtTime(clamp((sx-W/2)/(W/2),-1,1)*.5,t,.1)}}
-function unlock(){if(AC){if(AC.state==='suspended')AC.resume().catch(()=>{});return}
- try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:.8;const comp=AC.createDynamicsCompressor();comp.threshold.value=-10;comp.ratio.value=6;master.connect(comp);comp.connect(AC.destination);
+// iPhones mute Web Audio with the ring/silent switch unless the page also plays a media element:
+// a looping silent WAV (and audioSession 'playback' where supported) moves it to the media channel.
+let quiet=null;
+function silentWav(){const n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+ w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+ return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
+function unlock(){try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+ try{if(!quiet){quiet=new Audio(silentWav());quiet.loop=true;quiet.setAttribute('playsinline','')}if(quiet.paused)quiet.play().catch(()=>{})}catch(e){}
+ if(AC){if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});return}
+ try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:1;const comp=AC.createDynamicsCompressor();comp.threshold.value=-10;comp.ratio.value=6;master.connect(comp);comp.connect(AC.destination);
  noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
- ice=iceVoice();swg=loopNoise('bandpass',2800,.8)}catch(e){AC=null}}
+ ice=iceVoice();swg=loopNoise('bandpass',2800,.8);if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});AC.onstatechange=sndLabel}catch(e){AC=null}sndLabel()}
+// Activation only counts on pointerup/click/key on touch screens, so try to start audio on all of them
+for(const ev of['pointerdown','pointerup','touchend','click','keydown'])addEventListener(ev,unlock,{capture:true,passive:true});
+function sndLabel(){const b=$('#snd');if(!b)return;b.textContent=muted?'Sound off':AC&&AC.state!=='running'?'Tap for sound':'Sound on'}
 function clack(v){if(!AC)return;const t=AC.currentTime,g=AC.createGain(),o=AC.createOscillator();o.type='triangle';o.frequency.setValueAtTime(2100,t);o.frequency.exponentialRampToValueAtTime(650,t+.07);g.gain.setValueAtTime(Math.min(1,v/5)*.7+.06,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(g);g.connect(master);o.start(t);o.stop(t+.17)}
 function cheer(x){if(!AC)return;const t=AC.currentTime,s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=1100;f.Q.value=.5;const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.18*x,t+.35);g.gain.exponentialRampToValueAtTime(.001,t+2.2+x*.4);s.connect(f);f.connect(g);g.connect(master);s.start(t);s.stop(t+3.2)}
-function setMute(m){muted=m;store.set('mute',m);if(master)master.gain.value=m?0:.8;$('#snd').textContent=m?'Sound off':'Sound on'}
+function setMute(m){muted=m;store.set('mute',m);if(master)master.gain.value=m?0:1;sndLabel();if(!m)clack(2)}
 setMute(muted);
 
 // Game state
