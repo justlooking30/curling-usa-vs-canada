@@ -155,12 +155,23 @@ let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const peb=[];for(let i=0;i<3400;i++)peb.push([(rnd()*2-1)*HW,-11+rnd()*(END+11),rnd()<.5]);
 
 // Audio
-let AC=null,master,rum,swg,noiseBuf,muted=store.get('mute',false);
+let AC=null,master,ice,swg,noiseBuf,muted=store.get('mute',false);
 function loopNoise(type,f,q){const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;if(q)fl.Q.value=q;const g=AC.createGain();g.gain.value=0;s.connect(fl);fl.connect(g);g.connect(master);s.start();return g}
+// Sound of a stone running over pebbled ice: a low body rumble, a resonant granite roar and a pebble crackle,
+// each on its own decorrelated noise loop, panned to follow the loudest stone on screen.
+function iceVoice(){const pan=AC.createStereoPanner?AC.createStereoPanner():AC.createGain();pan.connect(master);
+ const mk=(type,f,q)=>{const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const g=AC.createGain();g.gain.value=0;s.connect(fl);fl.connect(g);g.connect(pan);s.start(0,Math.random()*1.9);return{fl,g}};
+ return{pan,body:mk('lowpass',300,.7),roar:mk('bandpass',110,3),grit:mk('bandpass',1400,1.4)}}
+function iceSound(t){let m=0,lo=null;for(const s of G.stones)if(!s.out){const v=Math.hypot(s.vx,s.vy);if(v>m){m=v;lo=s}}
+ const lv=m>0?Math.min(1,Math.sqrt(m/9)):0,k=m>0?.06:.12;
+ ice.body.g.gain.setTargetAtTime(lv*.95,t,k);ice.body.fl.frequency.setTargetAtTime(220+m*40,t,.1);
+ ice.roar.g.gain.setTargetAtTime(lv*3,t,k);ice.roar.fl.frequency.setTargetAtTime(85+m*7,t,.1);
+ ice.grit.g.gain.setTargetAtTime(lv*(.04+Math.random()*.26),t,.012);
+ if(lo&&ice.pan.pan){const sx=land?W/2+(lo.y-G.camY)*SE:W/2+lo.x*SE;ice.pan.pan.setTargetAtTime(clamp((sx-W/2)/(W/2),-1,1)*.5,t,.1)}}
 function unlock(){if(AC){if(AC.state==='suspended')AC.resume().catch(()=>{});return}
- try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:.8;master.connect(AC.destination);
+ try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:.8;const comp=AC.createDynamicsCompressor();comp.threshold.value=-10;comp.ratio.value=6;master.connect(comp);comp.connect(AC.destination);
  noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
- rum=loopNoise('lowpass',150);swg=loopNoise('bandpass',2800,.8)}catch(e){AC=null}}
+ ice=iceVoice();swg=loopNoise('bandpass',2800,.8)}catch(e){AC=null}}
 function clack(v){if(!AC)return;const t=AC.currentTime,g=AC.createGain(),o=AC.createOscillator();o.type='triangle';o.frequency.setValueAtTime(2100,t);o.frequency.exponentialRampToValueAtTime(650,t+.07);g.gain.setValueAtTime(Math.min(1,v/5)*.7+.06,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(g);g.connect(master);o.start(t);o.stop(t+.17)}
 function cheer(x){if(!AC)return;const t=AC.currentTime,s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;const f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=1100;f.Q.value=.5;const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.18*x,t+.35);g.gain.exponentialRampToValueAtTime(.001,t+2.2+x*.4);s.connect(f);f.connect(g);g.connect(master);s.start(t);s.stop(t+3.2)}
 function setMute(m){muted=m;store.set('mute',m);if(master)master.gain.value=m?0:.8;$('#snd').textContent=m?'Sound off':'Sound on'}
@@ -338,7 +349,7 @@ function update(dt){
  const c=G.cur,follow=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
  const zt=G.phase==='travel'?1:curZ();zc+=(zt-zc)*Math.min(1,dt*8);SE=S*zc;LE=L/zc;$('#zoom').classList.toggle('off',G.phase==='travel');
  const top=END+.5-LE/2,tgt=Math.min(top,follow?c.y+LE*.2:top);G.camY+=(tgt-G.camY)*Math.min(1,dt*(follow?9:3.5));
- if(AC){const t=AC.currentTime;let m=0;for(const s of G.stones)if(!s.out)m=Math.max(m,Math.hypot(s.vx,s.vy));rum.gain.setTargetAtTime(Math.min(.55,m*.06),t,.05);swg.gain.setTargetAtTime(G.sweep?.05+.05*Math.sin(time*26):0,t,.02)}
+ if(AC){const t=AC.currentTime;iceSound(t);swg.gain.setTargetAtTime(G.sweep?.07+.07*Math.sin(time*26):0,t,.02)}
  const P=G.power;$('#needle').style.left=P*100+'%';$('#fill').style.width=P*100+'%';
  if(G.phase==='aim'||G.phase==='travel')btn()}
 
