@@ -1,0 +1,26 @@
+{
+ "skip_voices": {"USA": "am_michael", "CAN": "am_liam"},
+ "announcer_voice": "am_onyx",
+ "skip": {
+  "sweep": ["Hard!", "Hurry hard!", "Hard, hard, hard!", "Sweep!", "Yep, yep!"],
+  "off":   ["Whoa!", "Off!", "Up, up!"],
+  "good":  ["Great shot!", "That's it!", "Perfect weight!"],
+  "bad":   ["Oh, no."]
+ },
+ "announcer": {
+  "end1": "End one.", "end2": "End two.", "end3": "End three.", "end4": "End four.",
+  "end5": "End five.", "end6": "End six.", "end7": "End seven.", "end8": "End eight.", "endx": "Extra end.",
+  "USA1": "The United States scores one.", "USA2": "The United States scores two.", "USA3": "The United States scores three.", "USA4": "The United States scores four.",
+  "CAN1": "Canada scores one.", "CAN2": "Canada scores two.", "CAN3": "Canada scores three.", "CAN4": "Canada scores four.",
+  "blank": "A blank end.",
+  "hamUSA": "The United States has the hammer.", "hamCAN": "Canada has the hammer.",
+  "winUSA": "The United States wins the gold medal!", "winCAN": "Canada wins the gold medal!"
+ },
+ "crowd": {
+  "ooh":   ["Ooh!", "Oh!", "Whoa!", "Ooh!"],
+  "aww":   ["Aww.", "Oh no.", "Aw."],
+  "cheer": ["Yeah!", "Woo!", "Yes!", "Come on!", "Let's go!", "Wow!", "Yeah!"],
+  "chantUSA": ["U! S! A! U! S! A!"],
+  "chantCAN": ["Go Canada go! Go Canada go!"]
+ }
+}
