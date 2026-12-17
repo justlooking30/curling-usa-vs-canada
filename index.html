@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Curling: USA vs Canada</title>
-<meta name="claude:search" content="A fast browser curling game: USA versus Canada in a Winter Games style gold medal final. Place the skip's broom on the ice, pick a spin, time the weight on a power meter, then hold to sweep your stone into the house. Play a computer opponent at three skill levels or pass-and-play with two players over 2 to 8 ends, with a TV-style scoreboard and a top-down ice sheet with granite stones and curl physics.">
+<meta name="claude:search" content="A fast browser curling game: USA versus Canada in a Winter Games style gold medal final. Place the skip's broom on the ice, pick a spin, time the weight on a power meter, then hold to sweep your stone into the house. Play a computer opponent at three skill levels or pass-and-play with two players over 2 to 8 ends, with a TV-style scoreboard and a top-down ice sheet with granite stones and curl physics. While aiming you can zoom out to the whole sheet to spot guards.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,800;1,800&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
@@ -36,6 +36,9 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #status{position:absolute;left:10px;bottom:10px;right:10px;pointer-events:none;display:flex;justify-content:center}
 #status span{background:#0b1638e0;border-radius:999px;padding:7px 14px;font-size:14px;max-width:100%;text-align:center}
+#zoom{position:absolute;left:10px;top:10px;z-index:2;box-shadow:0 4px 14px #0006;transition:opacity .2s}
+#zoom.off{opacity:0;pointer-events:none}
+#zoom button{height:44px}
 #toast{position:absolute;left:50%;top:16px;transform:translate(-50%,-8px);background:var(--gold);color:#1a1300;font:800 22px/1 'Barlow Condensed',sans-serif;padding:8px 16px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px}
@@ -83,7 +86,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 @media(max-width:600px){
  .tm{padding:5px 7px;gap:6px}.tm svg{width:30px;height:16px}.nm b{font-size:19px}.sc{font-size:28px;min-width:40px}.mid b{font-size:21px}.mid{padding:4px 8px}
  #controls{gap:8px;padding:8px}#meter{order:3;flex-basis:100%;height:40px}#throw{flex:1;min-width:0}.tools button{padding:0 9px}
- .card h1{font-size:50px}.card{padding:18px}
+ #toast{top:64px}.card h1{font-size:50px}.card{padding:18px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -98,6 +101,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
  <main id="stage">
   <canvas id="c" aria-label="Curling sheet. Tap to place the broom; hold to sweep."></canvas>
   <div id="status"><span id="stxt">Welcome to the final</span></div>
+  <div class="seg" id="zoom" role="group" aria-label="Aim view"><button data-z="close">Close</button><button data-z="guards">Guards</button><button data-z="full">Full sheet</button></div>
   <div id="toast"></div>
   <div class="ov" id="ov"></div>
  </main>
@@ -136,8 +140,15 @@ const opt={ends:store.get('ends',4),diff:store.get('diff',1)};
 
 // Canvas
 const cv=$('#c'),ctx=cv.getContext('2d');
-let W=1,H=1,DPR=1,land=false,S=80,L=10;
-function resize(){const r=cv.getBoundingClientRect();W=Math.max(1,r.width);H=Math.max(1,r.height);DPR=Math.min(2,window.devicePixelRatio||1);cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);land=W>H*1.15;S=(land?H:W)/5.4;L=(land?W:H)/S}
+let W=1,H=1,DPR=1,land=false,S=80,L=10,SE=80,LE=10,zc=1,aimZ=null,zName=store.get('view','guards');
+const ZN=['close','guards','full'];
+// Aim-view zoom presets relative to the close-up scale: guards frames hog line to boards, full frames the whole sheet
+function zp(){return{close:1,guards:Math.min(1,L/11.8),full:Math.min(1,L/42.8)}}
+function curZ(){const z=zp();return aimZ==null?z[zName]:clamp(aimZ,z.full,1)}
+function syncZoom(){const z=zp(),c=curZ();for(const b of document.querySelectorAll('#zoom button')){const v=z[b.dataset.z];b.setAttribute('aria-pressed',aimZ==null?b.dataset.z===zName:Math.abs(v-c)<.02*v)}}
+function setView(n){zName=n;aimZ=null;store.set('view',n);syncZoom()}
+function zoomBy(f){aimZ=clamp(curZ()*f,zp().full,1);syncZoom()}
+function resize(){const r=cv.getBoundingClientRect();W=Math.max(1,r.width);H=Math.max(1,r.height);DPR=Math.min(2,window.devicePixelRatio||1);cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);land=W>H*1.15;S=(land?H:W)/5.4;L=(land?W:H)/S;SE=S*zc;LE=L/zc;syncZoom()}
 const ro=new ResizeObserver(resize);ro.observe(cv);resize();
 
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
@@ -176,7 +187,7 @@ function say(){let t='';const T=TEAM[G.team].full,left=PER-G.thrown;
 function throwStone(p){const d=DMIN+p*DSPAN,v=Math.sqrt(2*MU*d),bx=G.broom.x,by=G.broom.y,l=Math.hypot(bx,by);
  const s={team:G.team,x:0,y:0,vx:v*bx/l,vy:v*by/l,spin:G.spin,ang:Math.random()*6,out:false,fade:1,touched:false};
  G.stones.push(s);G.cur=s;G.phase='travel';G.still=0;G.lastP[G.team]=p;G.mem[G.team]={spin:G.spin,b:{...G.broom}};G.charging=false;G.cpuT=0;
- G.camY=Math.max(L*.2,L/2-3);hud();say()}
+ zc=1;SE=S;LE=L;G.camY=Math.max(L*.2,L/2-3);hud();say()}
 function outStone(s,why){s.out=true;s.vx=s.vy=0;if(why)toast(why)}
 function step(dt){const a=G.stones;
  for(const s of a){if(s.out)continue;let sp=Math.hypot(s.vx,s.vy);if(!sp)continue;
@@ -246,13 +257,19 @@ function humanTurn(){return G&&G.mode!=='demo'&&isHuman(G.team)}
 function press(){if(!humanTurn()||!$('#ov').hidden)return;if(G.phase==='aim'&&!G.charging){G.charging=true;G.chargeT=0;btn()}else if(G.phase==='travel')G.sweepIn=true}
 function release(){if(G&&G.charging&&humanTurn()){throwStone(G.power)}if(G)G.sweepIn=false}
 function setSpin(v){if(!humanTurn()||G.phase!=='aim'||G.charging)return;G.spin=v;hud()}
-function toWorld(X,Y){return land?{x:(Y-H/2)/S,y:G.camY+(X-W/2)/S}:{x:(X-W/2)/S,y:G.camY+(H/2-Y)/S}}
+function toWorld(X,Y){return land?{x:(Y-H/2)/SE,y:G.camY+(X-W/2)/SE}:{x:(X-W/2)/SE,y:G.camY+(H/2-Y)/SE}}
 function setBroom(e){const r=cv.getBoundingClientRect(),p=toWorld(e.clientX-r.left,e.clientY-r.top);G.broom={x:clamp(p.x,-HW+.1,HW-.1),y:clamp(p.y,HOG-2,END-.3)}}
-let drag=false;
-cv.addEventListener('pointerdown',e=>{unlock();if(!humanTurn())return;cv.setPointerCapture(e.pointerId);
+let drag=false,pinch=null;const pts=new Map();
+const pd=()=>{const [a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)||1};
+cv.addEventListener('pointerdown',e=>{unlock();pts.set(e.pointerId,{x:e.clientX,y:e.clientY});cv.setPointerCapture(e.pointerId);
+ if(pts.size===2&&G&&G.phase!=='travel'){pinch={d:pd(),z:curZ()};drag=false;return}
+ if(!humanTurn()||pinch)return;
  if(G.phase==='aim'&&!G.charging){drag=true;setBroom(e)}else if(G.phase==='travel')G.sweepIn=true});
-cv.addEventListener('pointermove',e=>{if(drag&&G.phase==='aim')setBroom(e)});
-const up=()=>{drag=false;if(G&&G.phase==='travel')G.sweepIn=false};
+cv.addEventListener('pointermove',e=>{if(pts.has(e.pointerId))pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinch&&pts.size>=2){aimZ=clamp(pinch.z*pd()/pinch.d,zp().full,1);syncZoom()}else if(drag&&G.phase==='aim')setBroom(e)});
+cv.addEventListener('wheel',e=>{if(!G||G.phase==='travel')return;e.preventDefault();zoomBy(Math.exp(-e.deltaY*.0015))},{passive:false});
+$('#zoom').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setView(b.dataset.z)});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;drag=false;if(G&&G.phase==='travel')G.sweepIn=false};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 const tb=$('#throw');
 tb.addEventListener('pointerdown',e=>{unlock();e.preventDefault();tb.setPointerCapture(e.pointerId);press()});
@@ -265,7 +282,8 @@ addEventListener('keydown',e=>{unlock();
  if(!$('#ov').hidden){if(e.code==='Enter'||e.code==='Space'){const b=$('#ov [data-act]:not([data-k])');if(b&&!e.repeat&&document.activeElement.tagName!=='BUTTON'){e.preventDefault();b.click()}}return}
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)press();return}
  const k=e.key.toLowerCase();
- if(k==='q')setSpin(-1);else if(k==='e')setSpin(1);else if(k==='m')setMute(!muted);
+ if(k==='z')setView(ZN[(ZN.indexOf(zName)+(aimZ==null?1:0))%3]);else if(k==='-')zoomBy(.8);else if(k==='='||k==='+')zoomBy(1.25);
+ else if(k==='q')setSpin(-1);else if(k==='e')setSpin(1);else if(k==='m')setMute(!muted);
  else if(humanTurn()&&G.phase==='aim'&&!G.charging){const n=e.shiftKey?.25:.05,dx={arrowleft:-n,arrowright:n}[k],dy={arrowup:n,arrowdown:-n}[k];
   if(dx||dy){e.preventDefault();G.broom.x=clamp(G.broom.x+(land?(dy||0):(dx||0)),-HW+.1,HW-.1);G.broom.y=clamp(G.broom.y+(land?(dx||0):(dy||0)),HOG-2,END-.3)}}});
 addEventListener('keyup',e=>{if(e.code==='Space')release()});
@@ -285,7 +303,7 @@ function menu(){demo();$('#stxt').textContent='Gold medal final · pick your sid
  <button class="alt" data-act="2p" data-k="1">2 players, one device</button>
  <div class="opt"><span>Ends</span><div class="seg">${[2,4,6,8].map(v=>`<button data-act="ends" data-k="1" data-v="${v}">${v}</button>`).join('')}</div></div>
  <div class="opt"><span>Computer skill</span><div class="seg">${DIFF.map((d,i)=>`<button data-act="diff" data-k="1" data-v="${i}">${d.n}</button>`).join('')}</div></div>
- <ol class="how"><li><b>Tap the ice</b> to place the skip's broom. That's your line.</li><li><b>Pick a spin.</b> The stone curls that way as it slows, so aim to the side.</li><li><b>Hold Throw</b> (or Space) and let go at the weight you want.</li><li><b>Hold anywhere</b> while it slides to sweep: farther and straighter.</li></ol>`);segs()}
+ <ol class="how"><li><b>Tap the ice</b> to place the skip's broom. That's your line.</li><li><b>Pick a spin.</b> The stone curls that way as it slows, so aim to the side.</li><li><b>Hold Throw</b> (or Space) and let go at the weight you want.</li><li><b>Check for guards</b> with Close, Guards or Full sheet at the top left. Pinch, scroll or Z also zoom.</li><li><b>Hold anywhere</b> while it slides to sweep: farther and straighter.</li></ol>`);segs()}
 
 // HUD
 let lastBtn='';
@@ -318,7 +336,8 @@ function update(dt){
   if(!moving()){G.still+=dt;if(G.still>.55)afterShot()}else G.still=0}
  for(const s of G.stones)if(s.out&&s.fade>0)s.fade-=dt*1.8;
  const c=G.cur,follow=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
- const top=END+.5-L/2,tgt=Math.min(top,follow?c.y+L*.2:top);G.camY+=(tgt-G.camY)*Math.min(1,dt*(follow?9:3.5));
+ const zt=G.phase==='travel'?1:curZ();zc+=(zt-zc)*Math.min(1,dt*8);SE=S*zc;LE=L/zc;$('#zoom').classList.toggle('off',G.phase==='travel');
+ const top=END+.5-LE/2,tgt=Math.min(top,follow?c.y+LE*.2:top);G.camY+=(tgt-G.camY)*Math.min(1,dt*(follow?9:3.5));
  if(AC){const t=AC.currentTime;let m=0;for(const s of G.stones)if(!s.out)m=Math.max(m,Math.hypot(s.vx,s.vy));rum.gain.setTargetAtTime(Math.min(.55,m*.06),t,.05);swg.gain.setTargetAtTime(G.sweep?.05+.05*Math.sin(time*26):0,t,.02)}
  const P=G.power;$('#needle').style.left=P*100+'%';$('#fill').style.width=P*100+'%';
  if(G.phase==='aim'||G.phase==='travel')btn()}
@@ -362,13 +381,13 @@ function drawSweepers(){const c=G.cur,sp=Math.hypot(c.vx,c.vy);if(!sp)return;con
  [[.42,0],[.72,Math.PI]].forEach(([d,ph])=>{const o=Math.sin(time*24+ph)*.13,x=c.x+ux*d+uy*o,y=c.y+uy*d-ux*o;ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(uy,ux));ctx.fillStyle=t.d;ctx.fillRect(-.05,-.2,.1,.4);ctx.restore()})}
 function draw(){ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);if(!G)return;
  let ox=0,oy=0;if(shake>0){shake-=1/60;ox=(Math.random()-.5)*6*shake;oy=(Math.random()-.5)*6*shake}
- const m=T(G.camY,S,W/2,H/2);drawWorld(m,G.camY-L/2-1,G.camY+L/2+1,ox,oy);
+ const m=T(G.camY,SE,W/2,H/2);drawWorld(m,G.camY-LE/2-1,G.camY+LE/2+1,ox,oy);
  if(G.phase==='aim'&&G.mode!=='demo')drawBroom();
  if(G.phase==='travel'&&G.sweep&&G.cur&&!G.cur.out)drawSweepers();
  drawStones(G.phase!=='travel');
  ctx.setTransform(DPR,0,0,DPR,0,0);
  // house cam inset
- if(G.phase==='travel'&&TEE-HR>G.camY+L/2){const z=Math.min(230,Math.min(W,H)*.42),x=W-z-10,y=10,si=z/4.4;
+ if(G.phase==='travel'&&TEE-HR>G.camY+LE/2){const z=Math.min(230,Math.min(W,H)*.42),x=W-z-10,y=10,si=z/4.4;
   ctx.save();ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,z,z,12):ctx.rect(x,y,z,z);ctx.clip();
   drawWorld(T(TEE,si,x+z/2,y+z/2),TEE-2.6,TEE+2.6,0,0);drawStones(true);ctx.restore();ctx.setTransform(DPR,0,0,DPR,0,0);
   ctx.strokeStyle='#ffffffcc';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,z,z,12):ctx.rect(x,y,z,z);ctx.stroke();
