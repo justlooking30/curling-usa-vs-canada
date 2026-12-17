@@ -139,7 +139,7 @@ const store={get(k,d){try{const v=localStorage.getItem('curl.'+k);return v==null
 const opt={ends:store.get('ends',4),diff:store.get('diff',1)};
 
 // Canvas
-const cv=$('#c'),ctx=cv.getContext('2d');
+const cv=$('#c');let ctx=cv.getContext('2d');
 // Phones draw at 1.5x: the ice is soft anyway, and it saves about half the pixels of a 3x screen
 const PHONE=matchMedia('(pointer:coarse)').matches;
 let W=1,H=1,DPR=1,land=false,S=80,L=10,SE=80,LE=10,zc=1,aimZ=null,zName=store.get('view','guards');
@@ -163,7 +163,7 @@ let iceG=null,stoneG=null;
 // the skips, the PA announcer and the crowd's voices are recordings made with Kokoro TTS (audio/clips.js, tools/build_audio.py).
 // Built for phones: no speech synthesis, audio-parameter updates at 20 Hz, stone voices only run while a stone moves,
 // a short reverb, and heavy buffers are made after the first tap rather than during it.
-let AC=null,master,verb,noiseBuf,clapBuf=null,crowd,voices=[],muted=store.get('mute',false),quiet=null;
+let AC=null,master,verb,noiseBuf,ONE={},crowd,voices=[],muted=store.get('mute',false),quiet=null;
 let nextStroke=0,strokeSide=0,prevSweep=false,lastCall=0,crowdMod=1,lastParam=0,lastClack=0,skipSrc=null,annAt=0,duckUntil=0;
 const VOL=.7,CROWD=.05,CLIP={},pick=a=>a[Math.floor(Math.random()*a.length)];
 function flt(type,f,q,g){const b=AC.createBiquadFilter();b.type=type;b.frequency.value=f;if(q!=null)b.Q.value=q;if(g!=null)b.gain.value=g;return b}
@@ -175,20 +175,10 @@ function burst(t,dur){const s=AC.createBufferSource();s.buffer=noiseBuf;s.start(
 function loop(){const s=AC.createBufferSource();s.buffer=noiseBuf;s.loop=true;s.start(0,Math.random()*1.9);return s}
 function panOf(x,y){if(!G)return 0;const sx=land?W/2+(y-G.camY)*SE:W/2+x*SE;return clamp((sx-W/2)/(W/2),-1,1)*.6}
 // A big rink, kept short (1.4 s) so phones can afford it: early reflections off the boards, then a darkening tail
-function arenaIR(){const sr=AC.sampleRate,n=Math.floor(sr*1.4),b=AC.createBuffer(2,n,sr);
+function arenaIR(){const sr=AC.sampleRate||48000,n=Math.floor(sr*1.4),b=AC.createBuffer(2,n,sr);
  for(let c=0;c<2;c++){const d=b.getChannelData(c);let lp=0;
   for(let i=0;i<n;i++){const t=i/sr;lp+=((Math.random()*2-1)-lp)*(.55-.25*t);d[i]=lp*Math.exp(-t*4.2)*(t<.012?t/.012:1)}
   for(const[ms,g]of[[19,.45],[34,.3],[57,.28],[83,.2],[121,.14]])d[Math.floor((ms+c*7)/1000*sr)]+=g*(c?-1:1)}
- return b}
-// Applause: about 70 people, each clapping at their own steady pace (3.6-5.4 claps a second) with their own hand tone.
-// Every clap is a sharp noise crack ringing through that person's resonance; people join, then drop out one by one.
-function makeClaps(){const sr=AC.sampleRate,n=Math.floor(sr*4),b=AC.createBuffer(2,n,sr),L=b.getChannelData(0),Rt=b.getChannelData(1),len=Math.floor(sr*.035),ex=Math.floor(sr*.004);
- for(let p=0;p<70;p++){const rate=3.6+Math.random()*1.8,start=Math.random()*.3+(Math.random()<.3?Math.random()*.5:0),stop=1.5+Math.random()*2.2,
-  f=800+Math.random()*1700,q=3+Math.random()*5,pan=Math.random(),near=.25+Math.random()*.75,w=2*Math.PI*f/sr,al=Math.sin(w)/(2*q),a0=1+al,a1=-2*Math.cos(w)/a0,a2=(1-al)/a0,b0=al/a0;
-  for(let t=start;t<stop;t+=(.92+Math.random()*.16)/rate){const i0=Math.floor(t*sr),a=near*Math.min(1,(stop-t)/.7)*Math.min(1,.35+(t-start)/.2)*(.6+Math.random()*.4);
-   let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<len&&i0+i<n;i++){const x=i<ex?(Math.random()*2-1)*Math.exp(-i/(sr*.0012)):0,y=b0*x-b0*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=y;
-    const o=(y*2.2+x*.35)*a;L[i0+i]+=o*(1-pan*.6);Rt[i0+i]+=o*(.4+pan*.6)}}}
- let e=0;for(let i=0;i<n;i++)e+=L[i]*L[i];const k=.16/(Math.sqrt(e/n)||1);for(const d of[L,Rt])for(let i=0;i<n;i++)d[i]=Math.tanh(d[i]*k);// level by loudness, soft-limit the odd loud clap
  return b}
 // Recorded clips: base64 MP3 in window.CURL_CLIPS, decoded one at a time after the first tap so no frame waits on them
 let clipQ=null;
@@ -198,7 +188,21 @@ function loadClips(){if(!AC)return;const src=window.CURL_CLIPS;if(!src){setTimeo
  const k=clipQ.shift();if(!k)return;
  const done=b=>{CLIP[k]=b;setTimeout(loadClips,30)};
  try{const p=AC.decodeAudioData(b64(src[k]),done,()=>setTimeout(loadClips,30));if(p&&p.catch)p.catch(()=>{})}catch(e){setTimeout(loadClips,30)}}
-function playClip(k,gain=1,wet=.3,pan=0,at=0){if(!AC||!CLIP[k])return null;const s=AC.createBufferSource(),g=amp(gain),p=panner(pan);s.buffer=CLIP[k];chain(s,g,p);route(p,wet);s.start(at||0);return s}
+function playClip(k,gain=1,wet=.3,pan=0,at=0){if(!AC||!CLIP[k])return null;const s=AC.createBufferSource(),g=amp(0),p=panner(pan),t=Math.max(AC.currentTime,at||0);s.buffer=CLIP[k];chain(s,g,p);route(p,wet);
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(gain,t+.015);s.start(t);s.g=g;return s}
+// stop a clip with a short fade instead of a click
+function fadeOut(s,d=.08){if(!s)return;try{const t=AC.currentTime;s.g.gain.cancelScheduledValues(t);s.g.gain.setValueAtTime(s.g.gain.value,t);s.g.gain.linearRampToValueAtTime(0,t+d);s.stop(t+d+.02)}catch(e){}}
+// One-shots (hits, brush strokes, the delivery) are rendered once, with the arena reverb baked in, on an OfflineAudioContext:
+// that runs off the main thread, and in play each one is a single buffer source instead of a dozen live nodes.
+function renderOne(dur,fn){const sr=AC.sampleRate,oc=new OfflineAudioContext(2,Math.ceil(sr*dur),sr),sv=[AC,master,verb];
+ AC=oc;master=oc.createGain();master.connect(oc.destination);verb=oc.createConvolver();verb.buffer=IRBUF;verb.connect(master);
+ try{fn()}finally{[AC,master,verb]=sv}return oc.startRendering()}
+let IRBUF=null;
+async function prerender(){IRBUF=arenaIR();const add=async(k,d,fn)=>{try{(ONE[k]=ONE[k]||[]).push(await renderOne(d,fn))}catch(e){}};
+ for(let i=0;i<6;i++)await add('clack',1.3,()=>clackLive([.6,1.4,2.4,3.4,4.5,6][i]));
+ for(let i=0;i<8;i++)await add('stroke'+(i%2),.9,()=>strokeLive(0,i%2,0));
+ await add('delivery',2.2,deliveryLive)}
+function one(k,gain=1,pan=0,at=0){const a=ONE[k];if(!AC||!a||!a.length)return false;const s=AC.createBufferSource(),g=amp(gain),p=panner(pan);s.buffer=pick(a);chain(s,g,p,master);s.start(at||0);return true}
 // The running stone: granite on pebble, a deep growling roar with a resonant body and a fine crackle.
 // The filter graph is permanent; its two noise sources run only while the voice has a stone.
 function stoneVoice(){const out=amp(0),p=panner(),lp=flt('lowpass',400,.6),r1=flt('peaking',140,1.6,9),gf=flt('bandpass',1900,.9),grit=amp(0);
@@ -213,24 +217,30 @@ function stoneSounds(t,dt){let mv=0;for(const v of voices)if(v.s&&(v.s.out||!(v.
   v.out.gain.setTargetAtTime(lv*VOL,t,.05);v.lp.frequency.setTargetAtTime(240+sp*85,t,.08);v.r1.frequency.setTargetAtTime(105+sp*7,t,.1);
   v.grit.gain.setTargetAtTime((.05+Math.random()*.18)*(sp<1.2?1.8:1),t,.03);if(v.p.pan)v.p.pan.setTargetAtTime(panOf(s.x,s.y),t,.05)}}
 // Granite on granite: a crack, a short stony ring and a thump through the ice (at most one every 50 ms)
-function clack(v,x,y){if(!AC)return;const t=AC.currentTime;if(t-lastClack<.05)return;lastClack=t;const a=Math.min(1,v/4)*.9+.1,o=amp(1),p=panner(x==null?0:panOf(x,y));o.connect(p);route(p,.5);
+function clack(v,x,y){if(!AC)return;const t=AC.currentTime;if(t-lastClack<.05)return;lastClack=t;
+ const a=ONE.clack;if(a&&a.length===6){const i=clamp(Math.round(v/1.1)-1,0,5),s=AC.createBufferSource(),g=amp(1),p=panner(x==null?0:panOf(x,y));s.buffer=a[i];s.playbackRate.value=.95+Math.random()*.1;chain(s,g,p,master);s.start();return}
+ clackLive(v,x,y)}
+function clackLive(v,x,y){const t=AC.currentTime,a=Math.min(1,v/4)*.9+.1,o=amp(1),p=panner(x==null?0:panOf(x,y));o.connect(p);route(p,.5);
  const g=amp(0);chain(burst(t,.05),flt('bandpass',2600+Math.random()*800,1.2),g,o);g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(.001,t+.035);
  for(const[f,d,gn]of[[1180,.09,.4],[2470,.06,.35],[3900,.04,.2]]){const s=AC.createOscillator(),sg=amp(0);s.frequency.value=f*(.97+Math.random()*.06);sg.gain.setValueAtTime(gn*a,t);sg.gain.exponentialRampToValueAtTime(.0005,t+d*(1+a));chain(s,sg,o);s.start(t);s.stop(t+.2)}
  const th=AC.createOscillator(),tg=amp(0);th.frequency.setValueAtTime(190,t);th.frequency.exponentialRampToValueAtTime(90,t+.08);tg.gain.setValueAtTime(.5*a,t);tg.gain.exponentialRampToValueAtTime(.001,t+.1);chain(th,tg,o);th.start(t);th.stop(t+.12)}
-function stroke(t,side,pan){const g=amp(0),p=panner(pan+(side?-.15:.15));chain(burst(t,.16),flt('bandpass',(side?2600:3400)*(.85+Math.random()*.3),.8),g,p);route(p,.2);
+function stroke(t,side,pan){if(one('stroke'+side,1,pan+(side?-.15:.15),t))return;strokeLive(t,side,pan)}
+function strokeLive(t,side,pan){const g=amp(0),p=panner(pan+(side?-.15:.15));chain(burst(t,.16),flt('bandpass',(side?2600:3400)*(.85+Math.random()*.3),.8),g,p);route(p,.2);
  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.2+Math.random()*.08,t+.025);g.gain.exponentialRampToValueAtTime(.001,t+.13)}
-function delivery(){if(!AC)return;const t=AC.currentTime,g=amp(0),f=flt('lowpass',250,1);chain(burst(t,1.2),f,g);route(g,.3);
+function delivery(){if(!AC||one('delivery'))return;deliveryLive()}
+function deliveryLive(){const t=AC.currentTime,g=amp(0),f=flt('lowpass',250,1);chain(burst(t,1.2),f,g);route(g,.3);
  f.frequency.setValueAtTime(250,t);f.frequency.exponentialRampToValueAtTime(1100,t+.35);f.frequency.exponentialRampToValueAtTime(300,t+1);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.3);g.gain.exponentialRampToValueAtTime(.001,t+1.1)}
 function crowdBed(){const g=amp(0);chain(loop(),flt('bandpass',600,.5),g);route(g,.8);return g}
-function applause(level){if(!AC||!clapBuf)return;const s=AC.createBufferSource(),g=amp(level);s.buffer=clapBuf;s.playbackRate.value=.95+Math.random()*.1;chain(s,flt('highpass',250,.7),g);route(g,.55);s.start()}
+// Applause and cheering are real recordings (Blender Foundation's Yo Frankie!, CC-BY 3.0; qubodup, CC0). Short applause fades out early.
+function applause(level,len=7){const s=playClip('rec_applause',level,.15,0);if(!s)return;const t=AC.currentTime;if(len<7){s.g.gain.setValueAtTime(level,t+len-1);s.g.gain.linearRampToValueAtTime(0,t+len);s.stop(t+len+.05)}}
 // Crowd reactions: recorded crowds when loaded, a filtered-noise stand-in before that
 function ooh(level,lo){if(!AC)return;if(playClip(lo?'crowd_aww':'crowd_ooh',.55*level,.6))return;const t=AC.currentTime,g=amp(0),f1=flt('bandpass',400,4),s=burst(t,2);chain(s,f1,g);route(g,.8);
  f1.frequency.setValueAtTime(lo?420:380,t);f1.frequency.linearRampToValueAtTime(lo?330:560,t+.5);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level,t+.25);g.gain.exponentialRampToValueAtTime(.001,t+1.6)}
-function cheer(level){if(!AC)return;if(playClip('crowd_cheer',level,.6))return;const t=AC.currentTime,g=amp(0);chain(burst(t,3.5),flt('bandpass',900,.7),g);route(g,.8);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level*.5,t+.4);g.gain.exponentialRampToValueAtTime(.001,t+3.3)}
+function cheer(level){if(!AC)return;if(playClip('rec_cheer',level,.15)||playClip('crowd_cheer',level,.6))return;const t=AC.currentTime,g=amp(0);chain(burst(t,3.5),flt('bandpass',900,.7),g);route(g,.8);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level*.5,t+.4);g.gain.exponentialRampToValueAtTime(.001,t+3.3)}
 // The skip, standing in the house at the far end, calling the sweep; each team has its own voice
 function call(group,team){if(muted||!AC)return;const now=AC.currentTime;if(now-lastCall<.9)return;
  const ks=Object.keys(CLIP).filter(k=>k.startsWith(`skip_${team}_${group}`));if(!ks.length)return;lastCall=now;
- if(skipSrc){try{skipSrc.stop()}catch(e){}}skipSrc=playClip(pick(ks),.85,.4,.1)}
+ fadeOut(skipSrc);skipSrc=playClip(pick(ks),.85,.25,.1)}
 // The PA announcer: lines queue rather than overlap, and the crowd bed dips under them
 function announce(k,delay=0){if(!AC||!CLIP['ann_'+k])return;const t=Math.max(AC.currentTime+delay,annAt),b=CLIP['ann_'+k];playClip('ann_'+k,.8,.55,0,t);annAt=t+b.duration+.25;duckUntil=annAt}
 function audioFrame(dt){if(!AC||!G||AC.state!=='running')return;const t=AC.currentTime;
@@ -251,8 +261,10 @@ function unlock(){try{if(navigator.audioSession)navigator.audioSession.type='pla
  if(AC){if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});return}
  try{AC=new(window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});master=amp(muted?0:1);const comp=AC.createDynamicsCompressor();comp.threshold.value=-12;comp.ratio.value=5;master.connect(comp);comp.connect(AC.destination);
   noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
-  verb=AC.createConvolver();verb.connect(master);voices=[stoneVoice(),stoneVoice(),stoneVoice()];crowd=crowdBed();
-  setTimeout(()=>{verb.buffer=arenaIR()},60);setTimeout(()=>{clapBuf=makeClaps()},200);setTimeout(loadClips,120);
+  // the live 'room': a short, dark feedback echo (cheap on phones) standing in for the arena for continuous sounds and voices
+  verb=amp(1);const dl=AC.createDelay(.5),fb=amp(.32),lp=flt('lowpass',2200,.5);dl.delayTime.value=.083;chain(verb,dl,lp,fb,dl);lp.connect(master);
+  voices=[stoneVoice(),stoneVoice(),stoneVoice()];crowd=crowdBed();
+  setTimeout(()=>prerender().catch(()=>{}),80);setTimeout(loadClips,150);
   if(AC.state!=='running')AC.resume().then(sndLabel,()=>{});AC.onstatechange=sndLabel}catch(e){AC=null}sndLabel()}
 for(const ev of['pointerdown','pointerup','touchend','click','keydown'])addEventListener(ev,unlock,{capture:true,passive:true});
 // Pause audio with the page (saves battery on phones; iOS also needs a resume after returning)
@@ -302,13 +314,13 @@ function step(dt){const a=G.stones;
 let shake=0;
 function moving(){return G.stones.some(s=>!s.out&&(s.vx||s.vy))}
 function afterShot(){const c=G.cur;if(c&&!c.out&&!c.touched&&c.y<HOG)outStone(c,'Hogged');
- if(c&&!c.out&&houseRank().shot===c){applause(.35+(dist(c)<.6?.25:0));if(Math.random()<.6){lastCall=0;call('good',c.team)}}
+ if(c&&!c.out&&houseRank().shot===c){applause(.35+(dist(c)<.6?.2:0),dist(c)<.6?3.2:2.4);if(Math.random()<.6){lastCall=0;call('good',c.team)}}
  else if(c&&c.out&&!c.touched&&c.y<HOG){lastCall=0;call('bad',c.team)}
  G.thrown++;G.sweep=G.sweepIn=false;if(G.thrown>=PER)endOfEnd();else nextShot()}
 function dist(s){return Math.hypot(s.x,s.y-TEE)}
 function houseRank(){const h=G.stones.filter(s=>!s.out&&dist(s)<=HR+R).sort((a,b)=>dist(a)-dist(b));if(!h.length)return{team:null,n:0,list:h};let n=0;while(n<h.length&&h[n].team===h[0].team)n++;return{team:h[0].team,n,list:h,shot:h[0]}}
 function endOfEnd(){const r=houseRank();for(const t of['USA','CAN'])G.line[t].push(r.team===t?r.n:0);
- const no=G.end;if(r.team)G.hammer=other(r.team);G.phase='endsum';hud();if(r.n){applause(.5+.25*r.n);cheer(.35+.1*r.n)}announce(r.team?r.team+Math.min(4,r.n):'blank',.4);
+ const no=G.end;if(r.team)G.hammer=other(r.team);G.phase='endsum';hud();if(r.n){applause(.55+.1*r.n);cheer(.35+.1*r.n)}announce(r.team?r.team+Math.min(4,r.n):'blank',.4);
  const head=r.team?`End ${no}: ${TEAM[r.team].full} score${r.team==='CAN'?'s':'s'} ${r.n}`:`End ${no} blanked`;
  const sub=r.team?`${TEAM[G.hammer].full} take${G.hammer==='USA'?'s':'s'} the hammer.`:`${TEAM[G.hammer].full} keep${'s'} the hammer.`;
  const done=G.end>=G.ends&&total('USA')!==total('CAN');
@@ -317,7 +329,7 @@ function endOfEnd(){const r=houseRank();for(const t of['USA','CAN'])G.line[t].pu
  ov(`<h2>${head}</h2><p>${sub}${extra?' Tied after regulation: extra end!':''}</p>${lineTable()}<button class="big" data-act="next">${extra?'Play extra end':'Next end'}</button>`)}
 function gameOver(head){G.phase='over';const w=total('USA')>total('CAN')?'USA':'CAN',l=other(w);
  const you=G.mode==='cpu'?(G.human[w]?'You win gold.':'Silver for you this time.'):'';
- applause(1.4);cheer(.9);announce('win'+w,.6);setTimeout(()=>playClip('crowd_chant'+w,.7,.6),3600);for(let i=0;i<180;i++)conf.push({x:Math.random()*W,y:-20-Math.random()*H*.6,vx:(Math.random()-.5)*60,vy:60+Math.random()*120,r:Math.random()*6,c:[TEAM[w].c,'#fff',TEAM.USA.c==TEAM[w].c?'#c8102e':'#fff','#f6c445'][i%4],w:4+Math.random()*6});
+ applause(.9);cheer(.9);announce('win'+w,.6);setTimeout(()=>playClip('crowd_chant'+w,.7,.6),3600);for(let i=0;i<180;i++)conf.push({x:Math.random()*W,y:-20-Math.random()*H*.6,vx:(Math.random()-.5)*60,vy:60+Math.random()*120,r:Math.random()*6,c:[TEAM[w].c,'#fff',TEAM.USA.c==TEAM[w].c?'#c8102e':'#fff','#f6c445'][i%4],w:4+Math.random()*6});
  ov(`<div class="medal">1</div><h2>${TEAM[w].full} take${'s'} gold</h2><p>${head}. Final ${total(w)}–${total(l)}. ${you}</p>${lineTable()}<div class="row"><button class="big" data-act="again">Rematch</button><button class="alt" data-act="menu" style="height:56px">Menu</button></div>`)}
 function lineTable(){const n=Math.max(G.ends,G.line.USA.length);let h='<table class="ls"><tr><th>Team</th>';for(let i=1;i<=n;i++)h+=`<th>${i>G.ends?'X':i}</th>`;h+='<th>T</th></tr>';
  const tu=total('USA'),tc=total('CAN');
@@ -400,7 +412,7 @@ function menu(){demo();$('#stxt').textContent='Gold medal final · pick your sid
  <button class="alt" data-act="2p" data-k="1">2 players, one device</button>
  <div class="opt"><span>Ends</span><div class="seg">${[2,4,6,8].map(v=>`<button data-act="ends" data-k="1" data-v="${v}">${v}</button>`).join('')}</div></div>
  <div class="opt"><span>Computer skill</span><div class="seg">${DIFF.map((d,i)=>`<button data-act="diff" data-k="1" data-v="${i}">${d.n}</button>`).join('')}</div></div>
- <ol class="how"><li><b>Tap the ice</b> to place the skip's broom. That's your line.</li><li><b>Pick a spin.</b> The stone curls that way as it slows, so aim to the side.</li><li><b>Hold Throw</b> (or Space) and let go at the weight you want.</li><li><b>Check for guards</b> with Close, Guards or Full sheet at the top left. Pinch, scroll or Z also zoom.</li><li><b>Hold anywhere</b> while it slides to sweep: farther and straighter.</li></ol>`);segs()}
+ <ol class="how"><li><b>Tap the ice</b> to place the skip's broom. That's your line.</li><li><b>Pick a spin.</b> The stone curls that way as it slows, so aim to the side.</li><li><b>Hold Throw</b> (or Space) and let go at the weight you want.</li><li><b>Check for guards</b> with Close, Guards or Full sheet at the top left. Pinch, scroll or Z also zoom.</li><li><b>Hold anywhere</b> while it slides to sweep: farther and straighter.</li></ol><p style="margin:12px 0 0;font-size:13px">Applause recording: Blender Foundation, <i>Yo Frankie!</i> (CC-BY 3.0). Cheering: qubodup (CC0). Voices: Kokoro-82M.</p>`);segs()}
 
 // HUD
 let lastBtn='';
@@ -435,7 +447,7 @@ function update(dt){
  for(const s of G.stones)if(s.out&&s.fade>0)s.fade-=dt*1.8;
  const c=G.cur,follow=G.phase==='travel'&&c&&!c.out&&(c.vx||c.vy);
  const zt=G.phase==='travel'?1:curZ();zc+=(zt-zc)*Math.min(1,dt*8);SE=S*zc;LE=L/zc;$('#zoom').classList.toggle('off',G.phase==='travel');
- const top=END+.5-LE/2,tgt=Math.min(top,follow?c.y+LE*.2:top);G.camY+=(tgt-G.camY)*Math.min(1,dt*(follow?9:3.5));
+ const top=END+.5-LE/2;if(follow&&G.camY<top+.01)G.camY=Math.min(top,c.y+LE*.2);else G.camY+=(top-G.camY)*Math.min(1,dt*3.5);
  audioFrame(dt);
  const P=G.power;if(P!==lastPow){lastPow=P;needle.style.left=P*100+'%';fillEl.style.width=P*100+'%'}
  if(G.phase==='aim'||G.phase==='travel')btn()}
@@ -479,6 +491,7 @@ function drawBroom(){const b=G.broom,t=TEAM[G.team];ctx.setLineDash([.3,.22]);li
  ctx.save();ctx.translate(b.x,b.y);const a=Math.sin(time*3)*.15;ctx.rotate(a);ctx.fillStyle=t.d;ctx.fillRect(-.22,-.05,.44,.1);ctx.fillStyle=t.c;ctx.fillRect(-.2,-.035,.4,.07);ctx.restore()}
 function drawSweepers(){const c=G.cur,sp=Math.hypot(c.vx,c.vy);if(!sp)return;const ux=c.vx/sp,uy=c.vy/sp,t=TEAM[c.team];
  [[.42,0],[.72,Math.PI]].forEach(([d,ph])=>{const o=Math.sin(time*24+ph)*.13,x=c.x+ux*d+uy*o,y=c.y+uy*d-ux*o;ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(uy,ux));ctx.fillStyle=t.d;ctx.fillRect(-.05,-.2,.1,.4);ctx.restore()})}
+const hc=document.createElement('canvas'),hcx=hc.getContext('2d');let hcSig='';
 function draw(){ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);if(!G)return;
  let ox=0,oy=0;if(shake>0){shake-=1/60;ox=(Math.random()-.5)*6*shake;oy=(Math.random()-.5)*6*shake}
  const m=T(G.camY,SE,W/2,H/2);drawWorld(m,G.camY-LE/2-1,G.camY+LE/2+1,ox,oy);
@@ -488,8 +501,11 @@ function draw(){ctx.setTransform(DPR,0,0,DPR,0,0);ctx.clearRect(0,0,W,H);if(!G)r
  ctx.setTransform(DPR,0,0,DPR,0,0);
  // house cam inset
  if(G.phase==='travel'&&TEE-HR>G.camY+LE/2){const z=Math.min(230,Math.min(W,H)*.42),x=W-z-10,y=10,si=z/4.4;
-  ctx.save();ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,z,z,12):ctx.rect(x,y,z,z);ctx.clip();
-  drawWorld(T(TEE,si,x+z/2,y+z/2),TEE-2.6,TEE+2.6,0,0);drawStones(true);ctx.restore();ctx.setTransform(DPR,0,0,DPR,0,0);
+  const sig=z+'|'+DPR+'|'+land+'|'+G.stones.filter(s=>!s.out&&Math.abs(s.y-TEE)<2.8).map(s=>s.x.toFixed(3)+','+s.y.toFixed(3)).join(';');
+  if(sig!==hcSig){hcSig=sig;hc.width=Math.round(z*DPR);hc.height=Math.round(z*DPR);const sv=ctx;ctx=hcx;
+   try{ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,hc.width,hc.height);ctx.beginPath();ctx.roundRect?ctx.roundRect(0,0,z*DPR,z*DPR,12*DPR):ctx.rect(0,0,z*DPR,z*DPR);ctx.clip();
+    drawWorld(T(TEE,si,z/2,z/2),TEE-2.6,TEE+2.6,0,0);drawStones(true)}finally{ctx=sv}}
+  ctx.drawImage(hc,x,y,z,z);
   ctx.strokeStyle='#ffffffcc';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,z,z,12):ctx.rect(x,y,z,z);ctx.stroke();
   ctx.fillStyle='#0b1638d0';ctx.fillRect(x+8,y+8,82,22);ctx.fillStyle='#fff';ctx.font="600 14px 'Barlow Condensed',sans-serif";ctx.fillText('House cam',x+15,y+24)}
  if(G.phase==='travel'&&G.sweep){const sc=1+Math.sin(time*18)*.05;ctx.save();ctx.translate(land?W*.32:W/2,H*.16);ctx.scale(sc,sc);ctx.rotate(-.06);

@@ -21,17 +21,18 @@ def say(text, voice, speed=1.0, lang='en-us'):
     assert sr == SR
     return a.astype(np.float32)
 
-def mp3(a, filt, rate='48k'):
+def mp3(a, filt, rate='64k'):
     """Encode through an ffmpeg filter chain (shaping and level) to mono MP3 at 24 kHz."""
     a = np.concatenate([a, np.zeros(int(SR * .08), np.float32)])
     w = io.BytesIO(); sf.write(w, a, SR, format='WAV', subtype='FLOAT')
     cmd = ['ffmpeg', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-af', filt, '-ac', '1', '-ar', str(SR), '-codec:a', 'libmp3lame', '-b:a', rate, '-f', 'mp3', 'pipe:1']
     return subprocess.run(cmd, input=w.getvalue(), capture_output=True, check=True).stdout
 
-# A skip yells down 45 m of ice: tighter low end, forward mids, pushed hard into a limiter with a touch of grit.
-SHOUT = 'highpass=f=160,equalizer=f=1800:t=q:w=1.1:g=6,equalizer=f=350:t=q:w=1:g=-3,acompressor=threshold=-24dB:ratio=6:attack=3:release=80:makeup=8,aeval=tanh(1.6*val(0))/tanh(1.6),loudnorm=I=-14:TP=-1.5:LRA=7'
-# The PA: bandwidth of an arena horn (no deep bass, no air), compressed, a little level boost.
-PA = 'highpass=f=220,lowpass=f=6500,equalizer=f=2500:t=q:w=1:g=4,acompressor=threshold=-20dB:ratio=4:attack=5:release=120:makeup=4,loudnorm=I=-16:TP=-1.5:LRA=7'
+# Voices are kept natural: a gentle low cut, light compression, soft fades at both ends (no clicks), even loudness.
+EDGES = 'afade=t=in:d=0.012,areverse,afade=t=in:d=0.04,areverse'
+SHOUT = 'highpass=f=80,equalizer=f=2800:t=q:w=1.4:g=2,acompressor=threshold=-22dB:ratio=2.5:attack=12:release=160:makeup=2,' + EDGES + ',loudnorm=I=-16:TP=-2:LRA=9'
+# The PA: a little narrower than a voice in the room, but warm rather than tinny.
+PA = 'highpass=f=110,lowpass=f=9000,acompressor=threshold=-22dB:ratio=2.5:attack=12:release=200:makeup=2,' + EDGES + ',loudnorm=I=-17:TP=-2:LRA=9'
 # Crowds are heard across the rink: soften the top, keep the body.
 CROWD = 'highpass=f=120,lowpass=f=5200,acompressor=threshold=-18dB:ratio=3:attack=10:release=200:makeup=3,loudnorm=I=-18:TP=-1.5:LRA=9'
 
@@ -71,15 +72,22 @@ for team, voice in L['skip_voices'].items():
     for group, texts in L['skip'].items():
         for i, t in enumerate(texts):
             fast = group in ('sweep', 'off')
-            add(f'skip_{team}_{group}{i}', mp3(say(t, voice, speed=1.22 if fast else 1.05), SHOUT))
+            add(f'skip_{team}_{group}{i}', mp3(say(t, voice, speed=1.08 if fast else 1.0), SHOUT))
 for k, t in L['announcer'].items():
-    add(f'ann_{k}', mp3(say(t, L['announcer_voice'], speed=.92), PA))
+    add(f'ann_{k}', mp3(say(t, L['announcer_voice'], speed=.95), PA))
 specs = {'ooh': (16, .25, 2.4, False), 'aww': (16, .3, 2.6, False), 'cheer': (24, .6, 3.2, False), 'chantUSA': (18, 0, 3.6, True), 'chantCAN': (18, 0, 3.6, True)}
 for k, texts in L['crowd'].items():
     p, spread, length, chant = specs[k]
     add(f'crowd_{k}', mp3(crowd(texts, p, spread, length, chant), CROWD, '64k'))
 
-js = '/* Curling voices: Kokoro-82M (Apache-2.0) text-to-speech, built by tools/build_audio.py from tools/lines.json. */\n'
+# Real recordings (tools/recordings, see CREDITS.md): applause and cheering, stereo
+import os
+REC = os.path.join(os.path.dirname(LINES), 'recordings')
+for k, f, filt in [('rec_applause', 'applause_blender_yofrankie_ccby3.wav', 'atrim=start=0.2,asetpts=PTS-STARTPTS,afade=t=out:st=6.6:d=0.8,loudnorm=I=-18:TP=-1.5'),
+                   ('rec_cheer', 'well_done_qubodup_cc0.ogg', 'silenceremove=start_periods=1:start_threshold=-45dB,afade=t=in:d=0.03,loudnorm=I=-18:TP=-1.5')]:
+    out = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', os.path.join(REC, f), '-af', filt, '-ac', '2', '-ar', '44100', '-codec:a', 'libmp3lame', '-b:a', '96k', '-f', 'mp3', 'pipe:1'], capture_output=True, check=True).stdout
+    add(k, out)
+js = '/* Curling voices: Kokoro-82M (Apache-2.0) text-to-speech, built by tools/build_audio.py from tools/lines.json. Applause: Blender Foundation (Yo Frankie!), CC-BY 3.0; cheering: qubodup, CC0 (tools/recordings/CREDITS.md). */\n'
 js += 'window.CURL_CLIPS = %s;\n' % json.dumps(clips, separators=(',', ':'))
 import os; os.makedirs(OUT, exist_ok=True)
 open(f'{OUT}/clips.js', 'w').write(js)
