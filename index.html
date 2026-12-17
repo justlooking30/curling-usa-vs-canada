@@ -180,9 +180,15 @@ function arenaIR(){const sr=AC.sampleRate,n=Math.floor(sr*1.4),b=AC.createBuffer
   for(let i=0;i<n;i++){const t=i/sr;lp+=((Math.random()*2-1)-lp)*(.55-.25*t);d[i]=lp*Math.exp(-t*4.2)*(t<.012?t/.012:1)}
   for(const[ms,g]of[[19,.45],[34,.3],[57,.28],[83,.2],[121,.14]])d[Math.floor((ms+c*7)/1000*sr)]+=g*(c?-1:1)}
  return b}
-function makeClaps(){const sr=AC.sampleRate,n=sr*4,b=AC.createBuffer(2,n,sr),len=Math.floor(sr*.007);
- for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let k=0;k<1300;k++){const t=Math.pow(Math.random(),.8)*3.6,env=Math.min(1,t/.25)*(t>2.2?Math.max(0,1-(t-2.2)/1.4):1),i0=Math.floor(t*sr),a=env*(.3+Math.random()*.7);
-  for(let i=0;i<len&&i0+i<n;i++)d[i0+i]+=(Math.random()*2-1)*a*Math.exp(-i/(len*.3))}}
+// Applause: about 70 people, each clapping at their own steady pace (3.6-5.4 claps a second) with their own hand tone.
+// Every clap is a sharp noise crack ringing through that person's resonance; people join, then drop out one by one.
+function makeClaps(){const sr=AC.sampleRate,n=Math.floor(sr*4),b=AC.createBuffer(2,n,sr),L=b.getChannelData(0),Rt=b.getChannelData(1),len=Math.floor(sr*.035),ex=Math.floor(sr*.004);
+ for(let p=0;p<70;p++){const rate=3.6+Math.random()*1.8,start=Math.random()*.3+(Math.random()<.3?Math.random()*.5:0),stop=1.5+Math.random()*2.2,
+  f=800+Math.random()*1700,q=3+Math.random()*5,pan=Math.random(),near=.25+Math.random()*.75,w=2*Math.PI*f/sr,al=Math.sin(w)/(2*q),a0=1+al,a1=-2*Math.cos(w)/a0,a2=(1-al)/a0,b0=al/a0;
+  for(let t=start;t<stop;t+=(.92+Math.random()*.16)/rate){const i0=Math.floor(t*sr),a=near*Math.min(1,(stop-t)/.7)*Math.min(1,.35+(t-start)/.2)*(.6+Math.random()*.4);
+   let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<len&&i0+i<n;i++){const x=i<ex?(Math.random()*2-1)*Math.exp(-i/(sr*.0012)):0,y=b0*x-b0*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=y;
+    const o=(y*2.2+x*.35)*a;L[i0+i]+=o*(1-pan*.6);Rt[i0+i]+=o*(.4+pan*.6)}}}
+ let e=0;for(let i=0;i<n;i++)e+=L[i]*L[i];const k=.16/(Math.sqrt(e/n)||1);for(const d of[L,Rt])for(let i=0;i<n;i++)d[i]=Math.tanh(d[i]*k);// level by loudness, soft-limit the odd loud clap
  return b}
 // Recorded clips: base64 MP3 in window.CURL_CLIPS, decoded one at a time after the first tap so no frame waits on them
 let clipQ=null;
@@ -216,7 +222,7 @@ function stroke(t,side,pan){const g=amp(0),p=panner(pan+(side?-.15:.15));chain(b
 function delivery(){if(!AC)return;const t=AC.currentTime,g=amp(0),f=flt('lowpass',250,1);chain(burst(t,1.2),f,g);route(g,.3);
  f.frequency.setValueAtTime(250,t);f.frequency.exponentialRampToValueAtTime(1100,t+.35);f.frequency.exponentialRampToValueAtTime(300,t+1);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.3);g.gain.exponentialRampToValueAtTime(.001,t+1.1)}
 function crowdBed(){const g=amp(0);chain(loop(),flt('bandpass',600,.5),g);route(g,.8);return g}
-function applause(level){if(!AC||!clapBuf)return;const s=AC.createBufferSource(),g=amp(level);s.buffer=clapBuf;s.playbackRate.value=.9+Math.random()*.2;chain(s,flt('bandpass',1700,.5),g);route(g,.7);s.start()}
+function applause(level){if(!AC||!clapBuf)return;const s=AC.createBufferSource(),g=amp(level);s.buffer=clapBuf;s.playbackRate.value=.95+Math.random()*.1;chain(s,flt('highpass',250,.7),g);route(g,.55);s.start()}
 // Crowd reactions: recorded crowds when loaded, a filtered-noise stand-in before that
 function ooh(level,lo){if(!AC)return;if(playClip(lo?'crowd_aww':'crowd_ooh',.55*level,.6))return;const t=AC.currentTime,g=amp(0),f1=flt('bandpass',400,4),s=burst(t,2);chain(s,f1,g);route(g,.8);
  f1.frequency.setValueAtTime(lo?420:380,t);f1.frequency.linearRampToValueAtTime(lo?330:560,t+.5);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level,t+.25);g.gain.exponentialRampToValueAtTime(.001,t+1.6)}
@@ -296,7 +302,7 @@ function step(dt){const a=G.stones;
 let shake=0;
 function moving(){return G.stones.some(s=>!s.out&&(s.vx||s.vy))}
 function afterShot(){const c=G.cur;if(c&&!c.out&&!c.touched&&c.y<HOG)outStone(c,'Hogged');
- if(c&&!c.out&&houseRank().shot===c){applause(.3+(dist(c)<.6?.25:0));if(Math.random()<.6){lastCall=0;call('good',c.team)}}
+ if(c&&!c.out&&houseRank().shot===c){applause(.35+(dist(c)<.6?.25:0));if(Math.random()<.6){lastCall=0;call('good',c.team)}}
  else if(c&&c.out&&!c.touched&&c.y<HOG){lastCall=0;call('bad',c.team)}
  G.thrown++;G.sweep=G.sweepIn=false;if(G.thrown>=PER)endOfEnd();else nextShot()}
 function dist(s){return Math.hypot(s.x,s.y-TEE)}
